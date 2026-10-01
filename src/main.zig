@@ -1,71 +1,83 @@
 const std = @import("std");
-const Io = std.Io;
+const c = @import("c.zig").bindings;
+const Gl = @import("gl.zig");
+const Ui = @import("ui.zig");
 
-const ulog_syncer = @import("ulog_syncer");
+fn glfwError(code: c_int, description: [*c]const u8) callconv(.c) void {
+    std.log.err("GLFW ({d}): {s}", .{ code, if (description != null) std.mem.span(description) else "unknown error" });
+}
 
 pub fn main(init: std.process.Init) !void {
-    // Prints to stderr, unbuffered, ignoring potential errors.
-    std.debug.print("All your {s} are belong to us.\n", .{"codebase"});
-
-    // This is appropriate for anything that lives as long as the process.
-    const arena: std.mem.Allocator = init.arena.allocator();
-
-    // Accessing command line arguments:
-    const args = try init.minimal.args.toSlice(arena);
-    for (args) |arg| {
-        std.log.info("arg: {s}", .{arg});
+    // A bounded run exercises real rendering and orderly shutdown without
+    // requiring UI automation or screenshots.
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    var smoke_test = false;
+    for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "--smoke-test")) {
+            smoke_test = true;
+        } else {
+            std.log.err("Unknown argument: {s}. Supported: --smoke-test", .{arg});
+            return error.InvalidArgument;
+        }
     }
 
-    // In order to do I/O operations need an `Io` instance.
-    const io = init.io;
+    _ = c.glfwSetErrorCallback(glfwError);
+    if (c.glfwInit() == c.GLFW_FALSE) return error.GlfwInitializationFailed;
+    defer c.glfwTerminate();
 
-    // Stdout is for the actual output of your application, for example if you
-    // are implementing gzip, then only the compressed bytes should be sent to
-    // stdout, not any debugging messages.
-    var stdout_buffer: [1024]u8 = undefined;
-    var stdout_file_writer: Io.File.Writer = .init(.stdout(), io, &stdout_buffer);
-    const stdout_writer = &stdout_file_writer.interface;
+    c.glfwWindowHint(c.GLFW_CONTEXT_VERSION_MAJOR, 3);
+    c.glfwWindowHint(c.GLFW_CONTEXT_VERSION_MINOR, 3);
+    c.glfwWindowHint(c.GLFW_OPENGL_PROFILE, c.GLFW_OPENGL_CORE_PROFILE);
+    const window = c.glfwCreateWindow(1280, 720, "Ulog Syncer", null, null) orelse return error.WindowCreationFailed;
+    defer c.glfwDestroyWindow(window);
+    c.glfwMakeContextCurrent(window);
+    c.glfwSwapInterval(1);
+    const gl = try Gl.init();
 
-    try ulog_syncer.printAnotherMessage(stdout_writer);
+    const context = c.ImGui_CreateContext(null) orelse return error.ImguiContextCreationFailed;
+    defer c.ImGui_DestroyContext(context);
+    const io = c.ImGui_GetIO();
+    io.*.IniFilename = null;
+    io.*.ConfigFlags |= c.ImGuiConfigFlags_NavEnableKeyboard;
+    c.ImGui_StyleColorsDark(null);
 
-    try stdout_writer.flush(); // Don't forget to flush!
-}
+    if (!c.cImGui_ImplGlfw_InitForOpenGL(window, true)) return error.ImguiGlfwInitializationFailed;
+    defer c.cImGui_ImplGlfw_Shutdown();
+    if (!c.cImGui_ImplOpenGL3_InitEx("#version 330 core")) return error.ImguiOpenGLInitializationFailed;
+    defer c.cImGui_ImplOpenGL3_Shutdown();
 
-test "simple test" {
-    const gpa = std.testing.allocator;
-    var list: std.ArrayList(i32) = .empty;
-    defer list.deinit(gpa); // Try commenting this out and see if zig detects the memory leak!
-    try list.append(gpa, 42);
-    try std.testing.expectEqual(@as(i32, 42), list.pop());
-}
+    std.log.info("GLFW {s}; OpenGL 3.3 context initialized", .{c.glfwGetVersionString()});
+    if (@hasDecl(c, "glfwGetPlatform")) {
+        std.log.info("GLFW platform: {s}", .{switch (c.glfwGetPlatform()) {
+            c.GLFW_PLATFORM_WAYLAND => "Wayland",
+            c.GLFW_PLATFORM_X11 => "X11",
+            else => "other",
+        }});
+    }
+    var ui: Ui = .{};
+    var frames: usize = 0;
+    while (c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
+        c.glfwPollEvents();
+        var width: c_int = 0;
+        var height: c_int = 0;
+        c.glfwGetFramebufferSize(window, &width, &height);
+        if (width == 0 or height == 0) {
+            c.glfwWaitEventsTimeout(0.1);
+            continue;
+        }
 
-test "fuzz example" {
-    try std.testing.fuzz({}, testOne, .{});
-}
+        c.cImGui_ImplOpenGL3_NewFrame();
+        c.cImGui_ImplGlfw_NewFrame();
+        c.ImGui_NewFrame();
+        if (ui.draw()) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        c.ImGui_Render();
 
-fn testOne(context: void, smith: *std.testing.Smith) !void {
-    _ = context;
-    // Try passing `--fuzz` to `zig build test` and see if it manages to fail this test case!
-
-    const gpa = std.testing.allocator;
-    var list: std.ArrayList(u8) = .empty;
-    defer list.deinit(gpa);
-    while (!smith.eos()) switch (smith.value(enum { add_data, dup_data })) {
-        .add_data => {
-            const slice = try list.addManyAsSlice(gpa, smith.value(u4));
-            smith.bytes(slice);
-        },
-        .dup_data => {
-            if (list.items.len == 0) continue;
-            if (list.items.len > std.math.maxInt(u32)) return error.SkipZigTest;
-            const len = smith.valueRangeAtMost(u32, 1, @min(32, list.items.len));
-            const off = smith.valueRangeAtMost(u32, 0, @intCast(list.items.len - len));
-            try list.appendSlice(gpa, list.items[off..][0..len]);
-            try std.testing.expectEqualSlices(
-                u8,
-                list.items[off..][0..len],
-                list.items[list.items.len - len ..],
-            );
-        },
-    };
+        gl.clearFramebuffer(width, height);
+        // Milestone 2 will render video here, before the UI overlay.
+        c.cImGui_ImplOpenGL3_RenderDrawData(c.ImGui_GetDrawData());
+        c.glfwSwapBuffers(window);
+        frames += 1;
+        if (smoke_test and frames >= 60) break;
+    }
+    if (smoke_test) std.log.info("Smoke test rendered {d} frames; shutting down", .{frames});
 }
