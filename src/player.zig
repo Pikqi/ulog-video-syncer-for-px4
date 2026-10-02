@@ -8,6 +8,7 @@ renderer: *c.mpv_render_context,
 loaded: bool = false,
 loading: bool = false,
 paused: bool = true,
+speed: f64 = 1,
 seekable: bool = false,
 seeking: bool = false,
 eof: bool = false,
@@ -51,6 +52,7 @@ pub fn init() !Player {
         if (c.mpv_observe_property(handle, id, name, format) < 0) return error.MpvObserveFailed;
     }
     if (c.mpv_observe_property(handle, 7, "video-out-params/w", c.MPV_FORMAT_INT64) < 0) return error.MpvObserveFailed;
+    if (c.mpv_observe_property(handle, 8, "speed", c.MPV_FORMAT_DOUBLE) < 0) return error.MpvObserveFailed;
     c.mpv_set_wakeup_callback(handle, wake, null);
     c.mpv_render_context_set_update_callback(renderer.?, wake, null);
     return .{ .handle = handle, .renderer = renderer.? };
@@ -105,6 +107,19 @@ pub fn togglePause(self: *Player) void {
     } else self.setPaused(!self.paused);
 }
 
+pub fn setSpeed(self: *Player, speed: f64) void {
+    var value = playback.clampSpeed(speed);
+    if (self.check(c.mpv_set_property_async(self.handle, 0, "speed", c.MPV_FORMAT_DOUBLE, &value))) self.speed = value;
+}
+
+pub fn decreaseSpeed(self: *Player) void {
+    self.setSpeed(playback.stepSpeed(self.speed, false));
+}
+
+pub fn increaseSpeed(self: *Player) void {
+    self.setSpeed(playback.stepSpeed(self.speed, true));
+}
+
 pub fn seekAbsolute(self: *Player, seconds: f64) void {
     if (!self.loaded or !self.seekable) return;
     var buffer: [64]u8 = undefined;
@@ -139,7 +154,12 @@ pub fn pollEvents(self: *Player) void {
             },
             c.MPV_EVENT_PROPERTY_CHANGE => {
                 const prop: *const c.mpv_event_property = @ptrCast(@alignCast(event.data));
-                if (event.reply_userdata == 7) {
+                if (event.reply_userdata == 8) {
+                    if (prop.format == c.MPV_FORMAT_DOUBLE) {
+                        const speed = @as(*const f64, @ptrCast(@alignCast(prop.data))).*;
+                        if (std.math.isFinite(speed) and speed > 0) self.speed = speed;
+                    }
+                } else if (event.reply_userdata == 7) {
                     self.video_ready = prop.format == c.MPV_FORMAT_INT64 and @as(*const i64, @ptrCast(@alignCast(prop.data))).* > 0;
                 } else if (event.reply_userdata <= 2) {
                     const value: ?f64 = if (prop.format == c.MPV_FORMAT_DOUBLE) @as(*const f64, @ptrCast(@alignCast(prop.data))).* else null;

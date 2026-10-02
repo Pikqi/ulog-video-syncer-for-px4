@@ -42,13 +42,20 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| run.addArgs(args);
     b.step("run", "Run the GLFW/OpenGL ImGui application").dependOn(&run.step);
 
-    const test_step = b.step("test", "Test playback, arguments and telemetry");
-    for ([_][]const u8{ "src/args.zig", "src/playback.zig", "src/telemetry_tests.zig" }) |source| {
+    const test_step = b.step("test", "Test playback, arguments, telemetry and shortcuts");
+    for ([_][]const u8{ "src/args.zig", "src/playback.zig", "src/telemetry_tests.zig", "src/shortcuts.zig" }) |source| {
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(source),
             .target = target,
             .optimize = optimize,
         }) });
+        if (std.mem.eql(u8, source, "src/shortcuts.zig")) {
+            tests.root_module.addIncludePath(b.path("src"));
+            tests.root_module.addIncludePath(imgui_dep.path("dcimgui/master"));
+            tests.root_module.linkSystemLibrary("glfw3", .{ .use_pkg_config = .force });
+            tests.root_module.linkSystemLibrary("mpv", .{ .use_pkg_config = .force });
+            tests.root_module.addCMacro("GLFW_INCLUDE_NONE", "1");
+        }
         test_step.dependOn(&b.addRunArtifact(tests).step);
     }
     const ulog_check = b.addExecutable(.{

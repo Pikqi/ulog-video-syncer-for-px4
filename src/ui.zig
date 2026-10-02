@@ -2,6 +2,7 @@ const std = @import("std");
 const c = @import("c.zig").bindings;
 const Ui = @This();
 const Player = @import("player.zig");
+const playback = @import("playback.zig");
 const TelemetrySession = @import("telemetry/session.zig");
 const TelemetryUi = @import("telemetry/ui.zig");
 
@@ -36,6 +37,17 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
         c.ImGui_SameLine();
         if (c.ImGui_Button("+5 s")) player.seekRelative(5);
         c.ImGui_EndDisabled();
+
+        var speed_buffer: [32]u8 = undefined;
+        const speed_label = std.fmt.bufPrintZ(&speed_buffer, "{d:.2}x", .{player.speed}) catch unreachable;
+        if (c.ImGui_BeginCombo("Playback speed", speed_label, 0)) {
+            for (playback.speed_steps) |speed| {
+                var label_buffer: [32]u8 = undefined;
+                const label = std.fmt.bufPrintZ(&label_buffer, "{d:.2}x", .{speed}) catch unreachable;
+                if (c.ImGui_SelectableEx(label, player.speed == speed, 0, .{ .x = 0, .y = 0 })) player.setSpeed(speed);
+            }
+            c.ImGui_EndCombo();
+        }
 
         const can_seek = player.loaded and player.seekable and player.duration != null and player.duration.? > 0;
         c.ImGui_BeginDisabled(!can_seek);

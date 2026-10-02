@@ -19,6 +19,9 @@ const bindings = [_]Binding{
     .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = seekBackwardFast },
     .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = seekForwardFast },
     .{ .key = c.GLFW_KEY_HOME, .handler = seekStart },
+    .{ .key = c.GLFW_KEY_MINUS, .handler = Player.decreaseSpeed },
+    .{ .key = c.GLFW_KEY_EQUAL, .handler = Player.increaseSpeed },
+    .{ .key = c.GLFW_KEY_EQUAL, .modifiers = c.GLFW_MOD_SHIFT, .handler = Player.increaseSpeed },
 };
 
 pending: [64]Handler = undefined,
@@ -96,6 +99,13 @@ test "shortcut matching respects actions and modifiers" {
     try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT | c.GLFW_MOD_ALT) == null);
     try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, c.GLFW_MOD_CAPS_LOCK).? == Player.togglePause);
     try std.testing.expect(match(c.GLFW_KEY_A, c.GLFW_PRESS, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_PRESS, 0).? == Player.decreaseSpeed);
+    try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, 0).? == Player.increaseSpeed);
+    try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, c.GLFW_MOD_SHIFT).? == Player.increaseSpeed);
+    try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_REPEAT, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_REPEAT, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_RELEASE, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_PRESS, c.GLFW_MOD_CONTROL) == null);
 }
 
 test "captured shortcut events are discarded" {
