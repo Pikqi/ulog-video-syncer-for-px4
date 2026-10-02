@@ -5,7 +5,6 @@ const Ui = @import("ui.zig");
 const Player = @import("player.zig");
 const Args = @import("args.zig").Args;
 const TelemetrySession = @import("telemetry/session.zig");
-const telemetry_import = @import("telemetry/import.zig");
 
 fn glfwError(code: c_int, description: [*c]const u8) callconv(.c) void {
     std.log.err("GLFW ({d}): {s}", .{ code, if (description != null) std.mem.span(description) else "unknown error" });
@@ -16,7 +15,7 @@ pub fn main(init: std.process.Init) !void {
     // requiring UI automation or screenshots.
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const options = Args.parse(args[1..]) catch |err| {
-        std.log.err("Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path | --sticks-csv path --airspeed-csv path] [--] [video-path]", .{});
+        std.log.err("Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path] [--] [video-path]", .{});
         return err;
     };
 
@@ -64,20 +63,6 @@ pub fn main(init: std.process.Init) !void {
         if (!ui.telemetry.log_source.inspect(init.io, init.gpa, path) or !ui.telemetry.log_source.importSelected(init.io, &telemetry)) {
             std.log.err("{s}", .{std.mem.sliceTo(&ui.telemetry.log_source.message, 0)});
             return error.ULogStartupImportFailed;
-        }
-    }
-    if (options.sticks_csv) |path| {
-        ui.telemetry.setPath(true, path);
-        if (!telemetry_import.load(&telemetry, .sticks, .px4_csv, init.io, path)) {
-            std.log.err("{s}", .{std.mem.sliceTo(&telemetry.message, 0)});
-            if (options.smoke_test) return error.TelemetrySmokeTestFailed;
-        }
-    }
-    if (options.airspeed_csv) |path| {
-        ui.telemetry.setPath(false, path);
-        if (!telemetry_import.load(&telemetry, .airspeed, .px4_csv, init.io, path)) {
-            std.log.err("{s}", .{std.mem.sliceTo(&telemetry.message, 0)});
-            if (options.smoke_test) return error.TelemetrySmokeTestFailed;
         }
     }
     if (options.path) |path| {

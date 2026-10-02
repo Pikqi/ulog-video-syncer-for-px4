@@ -245,11 +245,8 @@ fn extractionAllocations(a: std.mem.Allocator, path: []const u8) !void {
     try std.testing.expectEqual(@as(f32, 0), candidate.sticks.?.samples[0].value.throttle);
     try std.testing.expect(!candidate.sticks.?.samples[1].valid);
     try std.testing.expect(!candidate.airspeed.?.samples[0].valid);
-    const csv = @import("telemetry/importers/csv.zig");
-    var csv_d: @import("csv.zig").Diagnostic = .{};
-    const baseline = try csv.parse(.airspeed, a, "timestamp,indicated_airspeed_m_s,airspeed_sensor_measurement_valid\n9007199254740994,-4,1", &csv_d);
-    defer a.free(baseline);
-    try std.testing.expectEqualSlices(@import("telemetry/types.zig").Sample(f32), baseline, candidate.airspeed.?.samples);
+    const expected_air = [_]@import("telemetry/types.zig").Sample(f32){.{ .timestamp_us = 9007199254740994, .value = -4, .valid = false }};
+    try std.testing.expectEqualSlices(@import("telemetry/types.zig").Sample(f32), &expected_air, candidate.airspeed.?.samples);
 }
 test "ULog extraction reordered fields duplicates invalid measurements allocation failures and changed files" {
     var f = try Fixture.init(1);
