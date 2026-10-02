@@ -2,10 +2,13 @@ const std = @import("std");
 const c = @import("c.zig").bindings;
 const Ui = @This();
 const Player = @import("player.zig");
+const TelemetrySession = @import("telemetry/session.zig");
+const TelemetryUi = @import("telemetry/ui.zig");
 
 path: [4096:0]u8 = @splat(0),
 seek_preview: f32 = 0,
 dragging: bool = false,
+telemetry: TelemetryUi = .{},
 
 pub fn setPath(self: *Ui, path: []const u8) void {
     const len = @min(path.len, self.path.len - 1);
@@ -14,10 +17,10 @@ pub fn setPath(self: *Ui, path: []const u8) void {
 }
 
 /// Returns true when the user requests application shutdown.
-pub fn draw(self: *Ui, player: *Player) bool {
+pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle: std.Io) bool {
     var quit = false;
     c.ImGui_SetNextWindowPos(.{ .x = 24, .y = 24 }, c.ImGuiCond_FirstUseEver);
-    c.ImGui_SetNextWindowSize(.{ .x = 520, .y = 260 }, c.ImGuiCond_FirstUseEver);
+    c.ImGui_SetNextWindowSize(.{ .x = 520, .y = 590 }, c.ImGuiCond_FirstUseEver);
     if (c.ImGui_Begin("Ulog Syncer", null, 0)) {
         _ = c.ImGui_InputText("Video path", &self.path, self.path.len, 0);
         c.ImGui_BeginDisabled(player.loading);
@@ -49,10 +52,12 @@ pub fn draw(self: *Ui, player: *Player) bool {
         c.ImGui_TextUnformatted(time);
         c.ImGui_TextUnformatted(if (player.loading) "Loading..." else if (!player.loaded) "No video" else if (player.eof) "End of video" else if (player.seeking) "Seeking..." else if (player.paused) "Paused" else "Playing");
         if (player.errorMessage().len > 0) c.ImGui_TextUnformatted(player.errorMessage());
+        self.telemetry.drawControls(telemetry, io_handle);
         c.ImGui_Separator();
         quit = c.ImGui_Button("Quit");
     }
     c.ImGui_End();
+    TelemetryUi.drawOverlay(telemetry.snapshot(player.position));
     // Respect text entry and keyboard-focused widgets rather than stealing
     // arrows/Space from ImGui navigation.
     const io = c.ImGui_GetIO();

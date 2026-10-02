@@ -3,12 +3,27 @@ const std = @import("std");
 pub const Args = struct {
     smoke_test: bool = false,
     path: ?[]const u8 = null,
+    sticks_csv: ?[]const u8 = null,
+    airspeed_csv: ?[]const u8 = null,
 
     pub fn parse(args: []const []const u8) !Args {
         var result: Args = .{};
         var positional = false;
+        var pending: ?enum { sticks, airspeed } = null;
         for (args) |arg| {
-            if (!positional and std.mem.eql(u8, arg, "--")) {
+            if (pending) |kind| {
+                switch (kind) {
+                    .sticks => result.sticks_csv = arg,
+                    .airspeed => result.airspeed_csv = arg,
+                }
+                pending = null;
+            } else if (!positional and std.mem.eql(u8, arg, "--sticks-csv")) {
+                if (result.sticks_csv != null) return error.InvalidArgument;
+                pending = .sticks;
+            } else if (!positional and std.mem.eql(u8, arg, "--airspeed-csv")) {
+                if (result.airspeed_csv != null) return error.InvalidArgument;
+                pending = .airspeed;
+            } else if (!positional and std.mem.eql(u8, arg, "--")) {
                 positional = true;
             } else if (!positional and std.mem.eql(u8, arg, "--smoke-test")) {
                 result.smoke_test = true;
@@ -18,6 +33,7 @@ pub const Args = struct {
                 result.path = arg;
             } else return error.InvalidArgument;
         }
+        if (pending != null) return error.InvalidArgument;
         return result;
     }
 };
@@ -29,4 +45,12 @@ test "arguments accept a spaced path and smoke flag" {
     try std.testing.expectError(error.InvalidArgument, Args.parse(&.{ "a", "b" }));
     try std.testing.expectError(error.InvalidArgument, Args.parse(&.{"--unknown"}));
     try std.testing.expectEqualStrings("--video", (try Args.parse(&.{ "--", "--video" })).path.?);
+}
+
+test "CSV flags require values and allow video" {
+    const args = try Args.parse(&.{ "--sticks-csv", "sticks.csv", "--airspeed-csv", "air.csv", "video.mp4" });
+    try std.testing.expectEqualStrings("sticks.csv", args.sticks_csv.?);
+    try std.testing.expectEqualStrings("air.csv", args.airspeed_csv.?);
+    try std.testing.expectError(error.InvalidArgument, Args.parse(&.{"--sticks-csv"}));
+    try std.testing.expectError(error.InvalidArgument, Args.parse(&.{ "--sticks-csv", "a", "--sticks-csv", "b" }));
 }

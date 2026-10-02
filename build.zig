@@ -42,8 +42,8 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| run.addArgs(args);
     b.step("run", "Run the GLFW/OpenGL ImGui application").dependOn(&run.step);
 
-    const test_step = b.step("test", "Test playback helpers and arguments");
-    for ([_][]const u8{ "src/args.zig", "src/playback.zig" }) |source| {
+    const test_step = b.step("test", "Test playback, arguments and telemetry");
+    for ([_][]const u8{ "src/args.zig", "src/playback.zig", "src/telemetry_tests.zig" }) |source| {
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(source),
             .target = target,
@@ -51,4 +51,15 @@ pub fn build(b: *std.Build) void {
         }) });
         test_step.dependOn(&b.addRunArtifact(tests).step);
     }
+    const check = b.addExecutable(.{
+        .name = "telemetry_check",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/telemetry_check.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    const check_run = b.addRunArtifact(check);
+    if (b.args) |args| check_run.addArgs(args);
+    b.step("check-telemetry", "Import and query two real CSV files without graphics").dependOn(&check_run.step);
 }
