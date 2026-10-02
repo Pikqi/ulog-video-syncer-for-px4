@@ -5,7 +5,8 @@ pub const Attitude = struct { roll: f32, pitch: f32, yaw: f32 }; // radians
 pub const Altitude = struct { amsl_m: f32 };
 pub const Battery = struct { voltage_v: f32, current_a: f32, remaining: f32 };
 pub const FlightMode = struct { nav_state: u8, arming_state: u8 };
-pub const Kind = enum { sticks, airspeed, attitude, altitude, ground_speed, battery, flight_mode };
+pub const Position = struct { latitude_deg: f64, longitude_deg: f64 };
+pub const Kind = enum { sticks, airspeed, attitude, altitude, position, ground_speed, battery, flight_mode };
 pub const kinds = std.enums.values(Kind);
 pub fn Value(comptime kind: Kind) type {
     return switch (kind) {
@@ -13,6 +14,7 @@ pub fn Value(comptime kind: Kind) type {
         .airspeed, .ground_speed => f32,
         .attitude => Attitude,
         .altitude => Altitude,
+        .position => Position,
         .battery => Battery,
         .flight_mode => FlightMode,
     };
@@ -22,6 +24,7 @@ pub const Sources = struct {
     airspeed: ?Stream(f32) = null,
     attitude: ?Stream(Attitude) = null,
     altitude: ?Stream(Altitude) = null,
+    position: ?Stream(Position) = null,
     ground_speed: ?Stream(f32) = null,
     battery: ?Stream(Battery) = null,
     flight_mode: ?Stream(FlightMode) = null,
@@ -63,6 +66,9 @@ pub fn Stream(comptime T: type) type {
                     }
                 } else if (T == Altitude) {
                     if (!std.math.isFinite(sample.value.amsl_m)) return error.InvalidNormalizedValue;
+                } else if (T == Position) {
+                    const v = sample.value;
+                    if (!std.math.isFinite(v.latitude_deg) or !std.math.isFinite(v.longitude_deg) or v.latitude_deg < -90 or v.latitude_deg > 90 or v.longitude_deg < -180 or v.longitude_deg > 180) return error.InvalidNormalizedValue;
                 } else if (T == Battery) {
                     const v = sample.value;
                     if (!std.math.isFinite(v.voltage_v) or v.voltage_v < 0 or !std.math.isFinite(v.current_a) or v.current_a < 0 or !std.math.isFinite(v.remaining) or v.remaining < 0 or v.remaining > 1) return error.InvalidNormalizedValue;
@@ -87,6 +93,7 @@ pub const Snapshot = struct {
     airspeed: Result(f32) = .{ .unavailable = .not_loaded },
     attitude: Result(Attitude) = .{ .unavailable = .not_loaded },
     altitude: Result(Altitude) = .{ .unavailable = .not_loaded },
+    position: Result(Position) = .{ .unavailable = .not_loaded },
     ground_speed: Result(f32) = .{ .unavailable = .not_loaded },
     battery: Result(Battery) = .{ .unavailable = .not_loaded },
     flight_mode: Result(FlightMode) = .{ .unavailable = .not_loaded },

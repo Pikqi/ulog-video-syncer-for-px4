@@ -5,6 +5,7 @@ const types = @import("types.zig");
 const LogSource = @import("log_source.zig");
 const px4 = @import("importers/px4_ulog.zig");
 const horizon = @import("horizon.zig");
+const path_view = @import("path.zig");
 const Ui = @This();
 
 log_path: [4096:0]u8 = @splat(0),
@@ -99,7 +100,7 @@ pub fn drawControls(self: *Ui, session: *Session, io: std.Io) void {
     c.ImGui_TextUnformatted(std.mem.sliceTo(&session.message, 0));
 }
 
-pub fn drawOverlay(snapshot: types.Snapshot) void {
+pub fn drawOverlay(session: *const Session, snapshot: types.Snapshot) void {
     c.ImGui_SetNextWindowPos(.{ .x = 570, .y = 24 }, c.ImGuiCond_FirstUseEver);
     c.ImGui_SetNextWindowSize(.{ .x = 420, .y = 640 }, c.ImGuiCond_FirstUseEver);
     if (c.ImGui_Begin("Telemetry overlay", null, 0)) {
@@ -141,8 +142,49 @@ pub fn drawOverlay(snapshot: types.Snapshot) void {
             .available => |v| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Mode: {s} ({d}) / {s} ({d})", .{ types.flightModeName(v.nav_state), v.nav_state, types.armingStateName(v.arming_state), v.arming_state }) catch unreachable),
             .unavailable => |reason| missing("Flight mode", reason),
         }
+        flightPath(session, snapshot.position);
     }
     c.ImGui_End();
+}
+
+fn flightPath(session: *const Session, current: types.Result(types.Position)) void {
+    c.ImGui_Separator();
+    c.ImGui_TextUnformatted("Flight path (local view)");
+    const p = c.ImGui_GetCursorScreenPos();
+    const width: f32 = 380;
+    const height: f32 = 220;
+    const end: c.ImVec2 = .{ .x = p.x + width, .y = p.y + height };
+    const draw = c.ImGui_GetWindowDrawList();
+    c.ImDrawList_AddRectFilled(draw, p, end, 0xff20252a);
+    if (session.position == null) {
+        c.ImDrawList_AddText(draw, .{ .x = p.x + 110, .y = p.y + 100 }, 0xffffffff, "GPS path unavailable");
+        c.ImGui_Dummy(.{ .x = width, .y = height });
+        return;
+    }
+    const stream = session.position.?;
+    const b = path_view.bounds(stream.samples) orelse {
+        c.ImDrawList_AddText(draw, .{ .x = p.x + 110, .y = p.y + 100 }, 0xffffffff, "No valid GPS samples");
+        c.ImGui_Dummy(.{ .x = width, .y = height });
+        return;
+    };
+    var previous: ?c.ImVec2 = null;
+    for (stream.samples) |sample| {
+        if (!sample.valid) {
+            previous = null;
+            continue;
+        }
+        const q = path_view.project(sample.value, b, width, height, 10);
+        const point: c.ImVec2 = .{ .x = p.x + q.x, .y = p.y + q.y };
+        if (previous) |old| c.ImDrawList_AddLine(draw, old, point, 0xff55b9ff);
+        previous = point;
+    }
+    if (current == .available) {
+        const q = path_view.project(current.available, b, width, height, 10);
+        const point: c.ImVec2 = .{ .x = p.x + q.x, .y = p.y + q.y };
+        c.ImDrawList_AddCircleFilled(draw, point, 5, 0xff40eaff, 16);
+    }
+    c.ImDrawList_AddRect(draw, p, end, 0xff999999);
+    c.ImGui_Dummy(.{ .x = width, .y = height });
 }
 
 fn missing(label: []const u8, reason: types.Reason) void {

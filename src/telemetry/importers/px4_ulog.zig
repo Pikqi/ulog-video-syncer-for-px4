@@ -2,7 +2,7 @@ const std = @import("std");
 const ulog = @import("../../ulog.zig");
 const types = @import("../types.zig");
 
-pub const Selection = struct { sticks: ?u8 = null, airspeed: ?u8 = null, attitude: ?u8 = null, altitude: ?u8 = null, ground_speed: ?u8 = null, battery: ?u8 = null, flight_mode: ?u8 = null };
+pub const Selection = struct { sticks: ?u8 = null, airspeed: ?u8 = null, attitude: ?u8 = null, altitude: ?u8 = null, position: ?u8 = null, ground_speed: ?u8 = null, battery: ?u8 = null, flight_mode: ?u8 = null };
 pub const Candidate = types.Sources;
 pub fn topicName(comptime kind: types.Kind) []const u8 {
     return switch (kind) {
@@ -10,6 +10,7 @@ pub fn topicName(comptime kind: types.Kind) []const u8 {
         .airspeed => "airspeed_validated",
         .attitude => "vehicle_attitude",
         .altitude => "vehicle_global_position",
+        .position => "vehicle_global_position",
         .ground_speed => "vehicle_local_position",
         .battery => "battery_status",
         .flight_mode => "vehicle_status",
@@ -20,6 +21,7 @@ fn names(comptime kind: types.Kind) []const []const u8 {
         .sticks => &.{ "roll", "pitch", "yaw", "throttle" },
         .airspeed => &.{"indicated_airspeed_m_s"},
         .altitude => &.{"alt"},
+        .position => &.{},
         .ground_speed => &.{ "vx", "vy" },
         .battery => &.{ "voltage_v", "current_a", "remaining" },
         .attitude, .flight_mode => &.{},
@@ -38,6 +40,13 @@ fn profile(comptime kind: types.Kind, c: *ulog.Catalog, id: usize, d: *ulog.Diag
     _ = try ulog.schema.requireField(c, id, "timestamp", .uint64_t, d);
     if (validity(kind)) |name| _ = try ulog.schema.requireField(c, id, name, .bool, d);
     for (names(kind)) |name| _ = try ulog.schema.requireField(c, id, name, .float, d);
+    if (kind == .position) {
+        inline for (.{ "lat", "lon" }) |name| {
+            d.setField(name);
+            const field = try ulog.schema.findField(c, id, name);
+            if (field.array != null or (field.primitive != .int32_t and field.primitive != .int64_t and field.primitive != .double and field.primitive != .float)) return error.WrongFieldType;
+        }
+    }
     if (kind == .attitude) {
         d.setField("q");
         const q = try ulog.schema.findField(c, id, "q");
@@ -73,6 +82,7 @@ const Extractor = struct {
     airspeed: std.ArrayList(types.Sample(f32)) = .empty,
     attitude: std.ArrayList(types.Sample(types.Attitude)) = .empty,
     altitude: std.ArrayList(types.Sample(types.Altitude)) = .empty,
+    position: std.ArrayList(types.Sample(types.Position)) = .empty,
     ground_speed: std.ArrayList(types.Sample(f32)) = .empty,
     battery: std.ArrayList(types.Sample(types.Battery)) = .empty,
     flight_mode: std.ArrayList(types.Sample(types.FlightMode)) = .empty,
@@ -106,6 +116,12 @@ const Extractor = struct {
                     .sticks => .{ .roll = values[0], .pitch = values[1], .yaw = values[2], .throttle = (values[3] + 1) / 2 },
                     .airspeed => values[0],
                     .altitude => .{ .amsl_m = values[0] },
+                    .position => blk: {
+                        const lat = coordinate(c, id, payload, "lat", d) catch null;
+                        const lon = coordinate(c, id, payload, "lon", d) catch null;
+                        if (lat == null or lon == null) valid = false;
+                        break :blk .{ .latitude_deg = lat orelse 0, .longitude_deg = lon orelse 0 };
+                    },
                     .ground_speed => blk: {
                         const speed = @sqrt(values[0] * values[0] + values[1] * values[1]);
                         if (!std.math.isFinite(speed)) valid = false;
@@ -182,6 +198,22 @@ pub fn extract(io: std.Io, allocator: std.mem.Allocator, inspected: *const ulog.
 fn byte(c: *ulog.Catalog, id: usize, payload: []const u8, name: []const u8, d: *ulog.Diagnostic) !u8 {
     d.setField(name);
     return ulog.decode.integer(u8, payload, (try ulog.schema.findField(c, id, name)).offset);
+}
+
+fn coordinate(c: *ulog.Catalog, id: usize, payload: []const u8, name: []const u8, d: *ulog.Diagnostic) !?f64 {
+    d.setField(name);
+    const field = try ulog.schema.findField(c, id, name);
+    const raw: f64 = switch (field.primitive.?) {
+        .int32_t => @floatFromInt(try ulog.decode.integer(i32, payload, field.offset)),
+        .int64_t => @floatFromInt(try ulog.decode.integer(i64, payload, field.offset)),
+        .double => @bitCast(try ulog.decode.integer(u64, payload, field.offset)),
+        .float => @as(f64, try ulog.decode.float(payload, field)),
+        else => return error.WrongFieldType,
+    };
+    // PX4 publishes integer GPS coordinates in 1e-7 degrees; accept floating
+    // schemas as already being in degrees.
+    const value = if (field.primitive == .int32_t or field.primitive == .int64_t) raw / 10_000_000.0 else raw;
+    return if (std.math.isFinite(value)) value else null;
 }
 
 fn quaternion(input: [4]f32) ?types.Attitude {

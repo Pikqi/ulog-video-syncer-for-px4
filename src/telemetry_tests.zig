@@ -4,4 +4,5 @@ test {
     _ = @import("telemetry/lookup.zig");
     _ = @import("telemetry/session.zig");
     _ = @import("telemetry/horizon.zig");
+    _ = @import("telemetry/path.zig");
 }

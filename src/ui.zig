@@ -69,6 +69,6 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
         quit = c.ImGui_Button("Quit");
     }
     c.ImGui_End();
-    TelemetryUi.drawOverlay(telemetry.snapshot(player.position));
+    TelemetryUi.drawOverlay(telemetry, telemetry.snapshot(player.position));
     return quit;
 }
