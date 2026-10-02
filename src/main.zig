@@ -3,6 +3,7 @@ const c = @import("c.zig").bindings;
 const Gl = @import("gl.zig");
 const Ui = @import("ui.zig");
 const Player = @import("player.zig");
+const Shortcuts = @import("shortcuts.zig");
 const Args = @import("args.zig").Args;
 const TelemetrySession = @import("telemetry/session.zig");
 
@@ -41,6 +42,9 @@ pub fn main(init: std.process.Init) !void {
     io.*.ConfigFlags |= c.ImGuiConfigFlags_NavEnableKeyboard;
     c.ImGui_StyleColorsDark(null);
 
+    var shortcuts: Shortcuts = .{};
+    shortcuts.install(window);
+    defer shortcuts.uninstall(window);
     if (!c.cImGui_ImplGlfw_InitForOpenGL(window, true)) return error.ImguiGlfwInitializationFailed;
     defer c.cImGui_ImplGlfw_Shutdown();
     if (!c.cImGui_ImplOpenGL3_InitEx("#version 330 core")) return error.ImguiOpenGLInitializationFailed;
@@ -98,6 +102,7 @@ pub fn main(init: std.process.Init) !void {
         c.cImGui_ImplGlfw_NewFrame();
         c.ImGui_NewFrame();
         if (ui.draw(&player, &telemetry, init.io)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        shortcuts.dispatch(&player, io.*.WantCaptureKeyboard, io.*.WantTextInput);
         c.ImGui_Render();
 
         gl.clearFramebuffer(width, height);

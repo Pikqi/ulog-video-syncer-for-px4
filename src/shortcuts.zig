@@ -1,0 +1,133 @@
+const std = @import("std");
+const c = @import("c.zig").bindings;
+const Player = @import("player.zig");
+const Shortcuts = @This();
+
+const Handler = *const fn (*Player) void;
+const Binding = struct {
+    key: c_int,
+    modifiers: c_int = 0,
+    repeat: bool = false,
+    handler: Handler,
+};
+
+// Add keyboard shortcuts here. Modifiers must match exactly (lock keys ignored).
+const bindings = [_]Binding{
+    .{ .key = c.GLFW_KEY_SPACE, .handler = Player.togglePause },
+    .{ .key = c.GLFW_KEY_LEFT, .repeat = true, .handler = seekBackward },
+    .{ .key = c.GLFW_KEY_RIGHT, .repeat = true, .handler = seekForward },
+    .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = seekBackwardFast },
+    .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = seekForwardFast },
+    .{ .key = c.GLFW_KEY_HOME, .handler = seekStart },
+};
+
+pending: [64]Handler = undefined,
+pending_count: usize = 0,
+
+/// Install before ImGui's GLFW backend so it chains this callback and still
+/// receives every key event. The window user pointer is owned by Shortcuts.
+pub fn install(self: *Shortcuts, window: *c.GLFWwindow) void {
+    c.glfwSetWindowUserPointer(window, self);
+    _ = c.glfwSetKeyCallback(window, keyCallback);
+}
+
+/// Call after the ImGui backend shuts down, while the window is still alive.
+pub fn uninstall(_: *Shortcuts, window: *c.GLFWwindow) void {
+    _ = c.glfwSetKeyCallback(window, null);
+    c.glfwSetWindowUserPointer(window, null);
+}
+
+fn match(key: c_int, action: c_int, modifiers: c_int) ?Handler {
+    const relevant_modifiers = modifiers & (c.GLFW_MOD_SHIFT | c.GLFW_MOD_CONTROL | c.GLFW_MOD_ALT | c.GLFW_MOD_SUPER);
+    for (bindings) |binding| {
+        if (binding.key == key and binding.modifiers == relevant_modifiers and
+            (action == c.GLFW_PRESS or (action == c.GLFW_REPEAT and binding.repeat)))
+            return binding.handler;
+    }
+    return null;
+}
+
+fn keyCallback(window: ?*c.GLFWwindow, key: c_int, _: c_int, action: c_int, modifiers: c_int) callconv(.c) void {
+    const self: *Shortcuts = @ptrCast(@alignCast(c.glfwGetWindowUserPointer(window) orelse return));
+    const handler = match(key, action, modifiers) orelse return;
+    // Defer playback actions until mpv notifications and this frame's UI have
+    // been processed. A full queue drops excess events rather than allocating.
+    if (self.pending_count == self.pending.len) return;
+    self.pending[self.pending_count] = handler;
+    self.pending_count += 1;
+}
+
+pub fn dispatch(self: *Shortcuts, player: *Player, capture_keyboard: bool, text_input: bool) void {
+    defer self.pending_count = 0;
+    if (capture_keyboard or text_input) return;
+    for (self.pending[0..self.pending_count]) |handler| handler(player);
+}
+
+fn seekBackward(player: *Player) void {
+    player.seekRelative(-5);
+}
+
+fn seekForward(player: *Player) void {
+    player.seekRelative(5);
+}
+
+fn seekBackwardFast(player: *Player) void {
+    player.seekRelative(-30);
+}
+
+fn seekForwardFast(player: *Player) void {
+    player.seekRelative(30);
+}
+
+fn seekStart(player: *Player) void {
+    player.seekAbsolute(0);
+}
+
+test "shortcut matching respects actions and modifiers" {
+    try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, 0).? == Player.togglePause);
+    try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_REPEAT, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_RELEASE, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, 0).? == seekBackward);
+    try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_REPEAT, 0).? == seekForward);
+    try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_REPEAT, c.GLFW_MOD_SHIFT).? == seekBackwardFast);
+    try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT).? == seekForwardFast);
+    try std.testing.expect(match(c.GLFW_KEY_HOME, c.GLFW_PRESS, 0).? == seekStart);
+    try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, c.GLFW_MOD_CONTROL) == null);
+    try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT | c.GLFW_MOD_ALT) == null);
+    try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, c.GLFW_MOD_CAPS_LOCK).? == Player.togglePause);
+    try std.testing.expect(match(c.GLFW_KEY_A, c.GLFW_PRESS, 0) == null);
+}
+
+test "captured shortcut events are discarded" {
+    var shortcuts: Shortcuts = .{};
+    // Capture must not touch the player, which has no initialized mpv handle.
+    var player: Player = undefined;
+    shortcuts.pending[0] = Player.togglePause;
+    shortcuts.pending_count = 1;
+    shortcuts.dispatch(&player, true, false);
+    try std.testing.expectEqual(@as(usize, 0), shortcuts.pending_count);
+    shortcuts.pending_count = 1;
+    shortcuts.dispatch(&player, false, true);
+    try std.testing.expectEqual(@as(usize, 0), shortcuts.pending_count);
+}
+
+test "uncaptured shortcut events dispatch once in order" {
+    const Actions = struct {
+        fn pause(player: *Player) void {
+            player.paused = true;
+        }
+        fn toggle(player: *Player) void {
+            player.paused = !player.paused;
+        }
+    };
+    var shortcuts: Shortcuts = .{};
+    var player: Player = undefined;
+    shortcuts.pending[0] = Actions.pause;
+    shortcuts.pending[1] = Actions.toggle;
+    shortcuts.pending_count = 2;
+    shortcuts.dispatch(&player, false, false);
+    try std.testing.expect(!player.paused);
+    try std.testing.expectEqual(@as(usize, 0), shortcuts.pending_count);
+    shortcuts.dispatch(&player, false, false);
+    try std.testing.expect(!player.paused);
+}

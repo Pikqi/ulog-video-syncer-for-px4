@@ -87,7 +87,7 @@ pub fn drawControls(self: *Ui, session: *Session, io: std.Io) void {
     const previous = session.offset_seconds;
     _ = c.ImGui_InputDoubleEx("Offset (s)", &session.offset_seconds, 0, 0, "%.3f", 0);
     if (!std.math.isFinite(session.offset_seconds)) session.offset_seconds = previous;
-    inline for (.{ .{ "-1 s", -1.0 }, .{ "-0.01 s", -0.01 }, .{ "+0.01 s", 0.01 }, .{ "+1 s", 1.0 } }) |button| {
+    inline for (.{ .{ "-1 s", -1.0 }, .{ "-0.1 s", -0.1 }, .{ "+0.1 s", 0.1 }, .{ "+1 s", 1.0 } }) |button| {
         if (c.ImGui_Button(button[0])) {
             const next = session.offset_seconds + button[1];
             if (std.math.isFinite(next)) session.offset_seconds = next;

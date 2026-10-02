@@ -58,15 +58,5 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
     }
     c.ImGui_End();
     TelemetryUi.drawOverlay(telemetry.snapshot(player.position));
-    // Respect text entry and keyboard-focused widgets rather than stealing
-    // arrows/Space from ImGui navigation.
-    const io = c.ImGui_GetIO();
-    if (!io.*.WantCaptureKeyboard and !io.*.WantTextInput) {
-        if (c.ImGui_IsKeyPressed(c.ImGuiKey_Space)) player.togglePause();
-        const step: f64 = if (io.*.KeyShift) 30 else 5;
-        if (c.ImGui_IsKeyPressed(c.ImGuiKey_LeftArrow)) player.seekRelative(-step);
-        if (c.ImGui_IsKeyPressed(c.ImGuiKey_RightArrow)) player.seekRelative(step);
-        if (c.ImGui_IsKeyPressed(c.ImGuiKey_Home)) player.seekAbsolute(0);
-    }
     return quit;
 }
