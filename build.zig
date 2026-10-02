@@ -62,4 +62,18 @@ pub fn build(b: *std.Build) void {
     const check_run = b.addRunArtifact(check);
     if (b.args) |args| check_run.addArgs(args);
     b.step("check-telemetry", "Import and query two real CSV files without graphics").dependOn(&check_run.step);
+    const ulog_check = b.addExecutable(.{
+        .name = "ulog_check",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/ulog_check.zig"), .target = target, .optimize = optimize }),
+    });
+    const ulog_run = b.addRunArtifact(ulog_check);
+    if (b.args) |args| ulog_run.addArgs(args);
+    b.step("check-ulog", "List native ULog topics or validate selected telemetry without graphics").dependOn(&ulog_run.step);
+    const reference = b.addExecutable(.{
+        .name = "ulog_reference_check",
+        .root_module = b.createModule(.{ .root_source_file = b.path("src/ulog_reference_check.zig"), .target = target, .optimize = optimize }),
+    });
+    const reference_run = b.addRunArtifact(reference);
+    if (b.args) |args| reference_run.addArgs(args);
+    b.step("compare-ulog-csv", "Compare one native default stream with an offline CSV reference").dependOn(&reference_run.step);
 }

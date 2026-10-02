@@ -6,6 +6,7 @@ const Session = @import("session.zig");
 const csv = @import("importers/csv.zig");
 
 pub const Format = enum { px4_csv };
+pub const LogSource = @import("log_source.zig");
 
 /// Future importers plug into this dispatch and return the same Stream contract.
 pub fn load(session: *Session, comptime kind: types.Kind, format: Format, io: std.Io, path: []const u8) bool {

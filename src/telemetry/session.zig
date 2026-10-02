@@ -25,6 +25,18 @@ pub fn replace(self: *Session, comptime kind: types.Kind, stream: types.Stream(t
     self.sourcesChanged();
 }
 
+/// Complete source-set transaction: null clears that old source. Caller retains
+/// ownership of every candidate on failure; no allocation occurs during commit.
+pub fn replaceAll(self: *Session, sticks: ?types.Stream(types.Sticks), airspeed: ?types.Stream(f32)) !void {
+    if (sticks == null and airspeed == null) return error.NoSelectedStreams;
+    if (sticks) |s| try s.validate();
+    if (airspeed) |s| try s.validate();
+    self.deinit();
+    self.sticks = sticks;
+    self.airspeed = airspeed;
+    self.sourcesChanged();
+}
+
 pub fn unload(self: *Session, comptime kind: types.Kind) void {
     const destination = if (kind == .sticks) &self.sticks else &self.airspeed;
     if (destination.*) |*old| old.deinit(self.allocator);
@@ -106,4 +118,25 @@ fn replacementAllocationTest(allocator: std.mem.Allocator) !void {
 
 test "transactional replacement handles every allocation failure" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, replacementAllocationTest, .{});
+}
+
+test "whole set replacement is atomic and absent candidate clears old source" {
+    var s: Session = .{ .allocator = std.testing.allocator };
+    defer s.deinit();
+    try s.replace(.airspeed, try testStream(f32, s.allocator, "old", &.{.{ .timestamp_us = 200, .value = 3, .valid = true }}));
+    s.offset_seconds = 7;
+    var sticks = try testStream(types.Sticks, s.allocator, "new", &.{.{ .timestamp_us = 100, .value = .{ .roll = 0, .pitch = 0, .yaw = 0, .throttle = 0 }, .valid = true }});
+    var bad = try testStream(f32, s.allocator, "bad", &.{});
+    defer bad.deinit(s.allocator);
+    try std.testing.expectError(error.NoSamples, s.replaceAll(sticks, bad));
+    try std.testing.expectEqual(@as(f64, 7), s.offset_seconds);
+    try std.testing.expectEqual(@as(u64, 200), s.origin_us);
+    try std.testing.expectEqualStrings("old", s.airspeed.?.path);
+    try std.testing.expect(s.sticks == null);
+    try std.testing.expectError(error.NoSelectedStreams, s.replaceAll(null, null));
+    try s.replaceAll(sticks, null);
+    sticks = undefined;
+    try std.testing.expect(s.airspeed == null);
+    try std.testing.expectEqual(@as(u64, 100), s.origin_us);
+    try std.testing.expectEqual(@as(f64, 0), s.offset_seconds);
 }

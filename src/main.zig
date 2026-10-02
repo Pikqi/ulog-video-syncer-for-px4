@@ -16,7 +16,7 @@ pub fn main(init: std.process.Init) !void {
     // requiring UI automation or screenshots.
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const options = Args.parse(args[1..]) catch |err| {
-        std.log.err("Usage: ulog_syncer [--smoke-test] [--sticks-csv path] [--airspeed-csv path] [--] [video-path]", .{});
+        std.log.err("Usage: ulog_syncer [--smoke-test] [--ulog path | --sticks-csv path --airspeed-csv path] [--] [video-path]", .{});
         return err;
     };
 
@@ -56,8 +56,16 @@ pub fn main(init: std.process.Init) !void {
         }});
     }
     var ui: Ui = .{};
+    defer ui.telemetry.deinit(init.gpa);
     var telemetry: TelemetrySession = .{ .allocator = init.gpa };
     defer telemetry.deinit();
+    if (options.ulog) |path| {
+        ui.telemetry.setLogPath(path);
+        if (!ui.telemetry.log_source.inspect(init.io, init.gpa, path) or !ui.telemetry.log_source.importSelected(init.io, &telemetry)) {
+            std.log.err("{s}", .{std.mem.sliceTo(&ui.telemetry.log_source.message, 0)});
+            return error.ULogStartupImportFailed;
+        }
+    }
     if (options.sticks_csv) |path| {
         ui.telemetry.setPath(true, path);
         if (!telemetry_import.load(&telemetry, .sticks, .px4_csv, init.io, path)) {
