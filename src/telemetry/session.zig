@@ -6,20 +6,28 @@ const Session = @This();
 allocator: std.mem.Allocator,
 sticks: ?types.Stream(types.Sticks) = null,
 airspeed: ?types.Stream(f32) = null,
+attitude: ?types.Stream(types.Attitude) = null,
+altitude: ?types.Stream(types.Altitude) = null,
+ground_speed: ?types.Stream(f32) = null,
+battery: ?types.Stream(types.Battery) = null,
+flight_mode: ?types.Stream(types.FlightMode) = null,
 origin_us: u64 = 0,
 offset_seconds: f64 = 0,
 message: [512:0]u8 = @splat(0),
 
 pub fn deinit(self: *Session) void {
-    if (self.sticks) |*stream| stream.deinit(self.allocator);
-    if (self.airspeed) |*stream| stream.deinit(self.allocator);
+    inline for (types.kinds) |kind| {
+        const destination = &@field(self, @tagName(kind));
+        if (destination.*) |*stream| stream.deinit(self.allocator);
+        destination.* = null;
+    }
 }
 
 /// Takes ownership on success only. Stream memory must use this session's allocator.
 /// Validation failure leaves both the caller's stream and existing session intact.
 pub fn replace(self: *Session, comptime kind: types.Kind, stream: types.Stream(types.Value(kind))) !void {
     try stream.validate();
-    const destination = if (kind == .sticks) &self.sticks else &self.airspeed;
+    const destination = &@field(self, @tagName(kind));
     if (destination.*) |*old| old.deinit(self.allocator);
     destination.* = stream;
     self.sourcesChanged();
@@ -28,17 +36,25 @@ pub fn replace(self: *Session, comptime kind: types.Kind, stream: types.Stream(t
 /// Complete source-set transaction: null clears that old source. Caller retains
 /// ownership of every candidate on failure; no allocation occurs during commit.
 pub fn replaceAll(self: *Session, sticks: ?types.Stream(types.Sticks), airspeed: ?types.Stream(f32)) !void {
-    if (sticks == null and airspeed == null) return error.NoSelectedStreams;
-    if (sticks) |s| try s.validate();
-    if (airspeed) |s| try s.validate();
+    try self.replaceSources(.{ .sticks = sticks, .airspeed = airspeed });
+}
+
+pub fn replaceSources(self: *Session, sources: types.Sources) !void {
+    var any = false;
+    inline for (types.kinds) |kind| {
+        if (@field(sources, @tagName(kind))) |s| {
+            try s.validate();
+            any = true;
+        }
+    }
+    if (!any) return error.NoSelectedStreams;
     self.deinit();
-    self.sticks = sticks;
-    self.airspeed = airspeed;
+    inline for (types.kinds) |kind| @field(self, @tagName(kind)) = @field(sources, @tagName(kind));
     self.sourcesChanged();
 }
 
 pub fn unload(self: *Session, comptime kind: types.Kind) void {
-    const destination = if (kind == .sticks) &self.sticks else &self.airspeed;
+    const destination = &@field(self, @tagName(kind));
     if (destination.*) |*old| old.deinit(self.allocator);
     destination.* = null;
     self.sourcesChanged();
@@ -46,8 +62,9 @@ pub fn unload(self: *Session, comptime kind: types.Kind) void {
 
 fn sourcesChanged(self: *Session) void {
     var origin: ?u64 = null;
-    if (self.sticks) |stream| origin = stream.samples[0].timestamp_us;
-    if (self.airspeed) |stream| origin = @min(origin orelse stream.samples[0].timestamp_us, stream.samples[0].timestamp_us);
+    inline for (types.kinds) |kind| {
+        if (@field(self, @tagName(kind))) |stream| origin = @min(origin orelse stream.samples[0].timestamp_us, stream.samples[0].timestamp_us);
+    }
     self.origin_us = origin orelse 0;
     self.offset_seconds = 0;
     _ = std.fmt.bufPrintZ(&self.message, "Telemetry sources changed; offset reset to zero.", .{}) catch unreachable;
@@ -57,8 +74,9 @@ pub fn snapshot(self: *const Session, position: ?f64) types.Snapshot {
     var result: types.Snapshot = .{};
     const target = if (position) |p| lookup.targetTime(self.origin_us, p, self.offset_seconds) else null;
     const reason: types.Reason = if (position == null) .no_video_position else .outside_range;
-    if (self.sticks) |stream| result.sticks = if (target) |t| lookup.at(types.Sticks, stream.samples, t, stream.max_age_us) else .{ .unavailable = reason };
-    if (self.airspeed) |stream| result.airspeed = if (target) |t| lookup.at(f32, stream.samples, t, stream.max_age_us) else .{ .unavailable = reason };
+    inline for (types.kinds) |kind| {
+        if (@field(self, @tagName(kind))) |stream| @field(result, @tagName(kind)) = if (target) |t| lookup.at(types.Value(kind), stream.samples, t, stream.max_age_us) else .{ .unavailable = reason };
+    }
     return result;
 }
 
@@ -66,6 +84,29 @@ fn testStream(comptime T: type, allocator: std.mem.Allocator, path: []const u8, 
     const owned = try allocator.dupe(types.Sample(T), samples);
     errdefer allocator.free(owned);
     return .{ .samples = owned, .path = try allocator.dupe(u8, path) };
+}
+
+test "extended source transaction preserves all sources on validation failure" {
+    var s: Session = .{ .allocator = std.testing.allocator };
+    defer s.deinit();
+    try s.replace(.altitude, try testStream(types.Altitude, s.allocator, "alt", &.{.{ .timestamp_us = 100, .value = .{ .amsl_m = -20 }, .valid = true }}));
+    s.offset_seconds = 4;
+    var candidates: types.Sources = .{};
+    defer candidates.deinit(s.allocator);
+    candidates.ground_speed = try testStream(f32, s.allocator, "speed", &.{.{ .timestamp_us = 50, .value = 5, .valid = true }});
+    candidates.battery = try testStream(types.Battery, s.allocator, "bad", &.{.{ .timestamp_us = 50, .value = .{ .voltage_v = 12, .current_a = 1, .remaining = 2 }, .valid = true }});
+    try std.testing.expectError(error.InvalidNormalizedValue, s.replaceSources(candidates));
+    try std.testing.expectEqual(@as(f64, 4), s.offset_seconds);
+    try std.testing.expectEqual(@as(u64, 100), s.origin_us);
+    try std.testing.expectEqualStrings("alt", s.altitude.?.path);
+    try std.testing.expect(s.ground_speed == null and s.battery == null);
+    candidates.battery.?.deinit(s.allocator);
+    candidates.battery = null;
+    try s.replaceSources(candidates);
+    candidates = .{};
+    try std.testing.expect(s.altitude == null);
+    try std.testing.expectEqual(@as(u64, 50), s.origin_us);
+    try std.testing.expectEqual(@as(f64, 0), s.offset_seconds);
 }
 
 test "failed replacement preserves stream and offset" {

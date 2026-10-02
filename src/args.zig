@@ -6,11 +6,12 @@ pub const Args = struct {
     sticks_csv: ?[]const u8 = null,
     airspeed_csv: ?[]const u8 = null,
     ulog: ?[]const u8 = null,
+    start_seconds: ?f64 = null,
 
     pub fn parse(args: []const []const u8) !Args {
         var result: Args = .{};
         var positional = false;
-        var pending: ?enum { sticks, airspeed, ulog } = null;
+        var pending: ?enum { sticks, airspeed, ulog, start } = null;
         for (args) |arg| {
             if (pending) |kind| {
                 if (std.mem.startsWith(u8, arg, "--") or arg.len == 0) return error.InvalidArgument;
@@ -18,8 +19,16 @@ pub const Args = struct {
                     .sticks => result.sticks_csv = arg,
                     .airspeed => result.airspeed_csv = arg,
                     .ulog => result.ulog = arg,
+                    .start => {
+                        const seconds = std.fmt.parseFloat(f64, arg) catch return error.InvalidArgument;
+                        if (!std.math.isFinite(seconds) or seconds < 0) return error.InvalidArgument;
+                        result.start_seconds = seconds;
+                    },
                 }
                 pending = null;
+            } else if (!positional and std.mem.eql(u8, arg, "--start")) {
+                if (result.start_seconds != null) return error.InvalidArgument;
+                pending = .start;
             } else if (!positional and std.mem.eql(u8, arg, "--ulog")) {
                 if (result.ulog != null) return error.InvalidArgument;
                 pending = .ulog;
@@ -40,10 +49,21 @@ pub const Args = struct {
             } else return error.InvalidArgument;
         }
         if (pending != null) return error.InvalidArgument;
+        if (result.start_seconds != null and result.path == null) return error.InvalidArgument;
         if (result.ulog != null and (result.sticks_csv != null or result.airspeed_csv != null)) return error.InvalidArgument;
         return result;
     }
 };
+
+test "startup position requires video and finite nonnegative seconds" {
+    try std.testing.expectEqual(@as(f64, 30), (try Args.parse(&.{ "--start", "30", "video.mp4" })).start_seconds.?);
+    inline for (.{ "-1", "nan", "inf", "bad", "" }) |value| {
+        try std.testing.expectError(error.InvalidArgument, Args.parse(&.{ "--start", value, "video.mp4" }));
+    }
+    try std.testing.expectError(error.InvalidArgument, Args.parse(&.{"--start"}));
+    try std.testing.expectError(error.InvalidArgument, Args.parse(&.{ "--start", "30" }));
+    try std.testing.expectError(error.InvalidArgument, Args.parse(&.{ "--start", "1", "--start", "2", "video.mp4" }));
+}
 
 test "arguments accept a spaced path and smoke flag" {
     const args = try Args.parse(&.{ "--smoke-test", "a video.mp4" });

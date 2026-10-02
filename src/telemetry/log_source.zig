@@ -43,7 +43,7 @@ pub fn importSelected(self: *Source, io: std.Io, session: *Session) bool {
         d.formatMessage(catalog.path, err, &self.message);
         return false;
     };
-    session.replaceAll(candidate.sticks, candidate.airspeed) catch |err| {
+    session.replaceSources(candidate) catch |err| {
         session.allocator.free(path);
         d.formatMessage(catalog.path, err, &self.message);
         return false;

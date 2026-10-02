@@ -2,29 +2,51 @@ const std = @import("std");
 const ulog = @import("../../ulog.zig");
 const types = @import("../types.zig");
 
-pub const Selection = struct { sticks: ?u8 = null, airspeed: ?u8 = null };
-pub const Candidate = struct {
-    sticks: ?types.Stream(types.Sticks) = null,
-    airspeed: ?types.Stream(f32) = null,
-    pub fn deinit(self: *Candidate, a: std.mem.Allocator) void {
-        if (self.sticks) |*s| s.deinit(a);
-        if (self.airspeed) |*s| s.deinit(a);
-        self.* = .{};
-    }
-};
+pub const Selection = struct { sticks: ?u8 = null, airspeed: ?u8 = null, attitude: ?u8 = null, altitude: ?u8 = null, ground_speed: ?u8 = null, battery: ?u8 = null, flight_mode: ?u8 = null };
+pub const Candidate = types.Sources;
 pub fn topicName(comptime kind: types.Kind) []const u8 {
-    return if (kind == .sticks) "manual_control_setpoint" else "airspeed_validated";
+    return switch (kind) {
+        .sticks => "manual_control_setpoint",
+        .airspeed => "airspeed_validated",
+        .attitude => "vehicle_attitude",
+        .altitude => "vehicle_global_position",
+        .ground_speed => "vehicle_local_position",
+        .battery => "battery_status",
+        .flight_mode => "vehicle_status",
+    };
 }
 fn names(comptime kind: types.Kind) []const []const u8 {
-    return if (kind == .sticks) &.{ "roll", "pitch", "yaw", "throttle" } else &.{"indicated_airspeed_m_s"};
+    return switch (kind) {
+        .sticks => &.{ "roll", "pitch", "yaw", "throttle" },
+        .airspeed => &.{"indicated_airspeed_m_s"},
+        .altitude => &.{"alt"},
+        .ground_speed => &.{ "vx", "vy" },
+        .battery => &.{ "voltage_v", "current_a", "remaining" },
+        .attitude, .flight_mode => &.{},
+    };
 }
-fn validity(comptime kind: types.Kind) []const u8 {
-    return if (kind == .sticks) "valid" else "airspeed_sensor_measurement_valid";
+fn validity(comptime kind: types.Kind) ?[]const u8 {
+    return switch (kind) {
+        .sticks => "valid",
+        .airspeed => "airspeed_sensor_measurement_valid",
+        .ground_speed => "v_xy_valid",
+        .battery => "connected",
+        else => null,
+    };
 }
 fn profile(comptime kind: types.Kind, c: *ulog.Catalog, id: usize, d: *ulog.Diagnostic) !void {
     _ = try ulog.schema.requireField(c, id, "timestamp", .uint64_t, d);
-    _ = try ulog.schema.requireField(c, id, validity(kind), .bool, d);
+    if (validity(kind)) |name| _ = try ulog.schema.requireField(c, id, name, .bool, d);
     for (names(kind)) |name| _ = try ulog.schema.requireField(c, id, name, .float, d);
+    if (kind == .attitude) {
+        d.setField("q");
+        const q = try ulog.schema.findField(c, id, "q");
+        if (q.primitive != .float or q.array != 4) return error.WrongFieldType;
+    }
+    if (kind == .flight_mode) {
+        _ = try ulog.schema.requireField(c, id, "nav_state", .uint8_t, d);
+        _ = try ulog.schema.requireField(c, id, "arming_state", .uint8_t, d);
+    }
 }
 pub fn compatible(comptime kind: types.Kind, c: *ulog.Catalog, topic_id: usize) bool {
     const topic = c.topics.items[topic_id];
@@ -37,8 +59,9 @@ pub fn defaults(c: *ulog.Catalog) Selection {
     var result: Selection = .{};
     for (c.topics.items, 0..) |topic, i| {
         if (topic.multi_id != 0 or topic.records == 0) continue;
-        if (compatible(.sticks, c, i)) result.sticks = 0;
-        if (compatible(.airspeed, c, i)) result.airspeed = 0;
+        inline for (types.kinds) |kind| {
+            if (compatible(kind, c, i)) @field(result, @tagName(kind)) = 0;
+        }
     }
     return result;
 }
@@ -48,30 +71,64 @@ const Extractor = struct {
     limits: ulog.Limits,
     sticks: std.ArrayList(types.Sample(types.Sticks)) = .empty,
     airspeed: std.ArrayList(types.Sample(f32)) = .empty,
+    attitude: std.ArrayList(types.Sample(types.Attitude)) = .empty,
+    altitude: std.ArrayList(types.Sample(types.Altitude)) = .empty,
+    ground_speed: std.ArrayList(types.Sample(f32)) = .empty,
+    battery: std.ArrayList(types.Sample(types.Battery)) = .empty,
+    flight_mode: std.ArrayList(types.Sample(types.FlightMode)) = .empty,
     bytes: usize = 0,
 
     pub fn data(self: *@This(), c: *ulog.Catalog, topic_id: usize, payload: []const u8, d: *ulog.Diagnostic) !void {
         const topic = c.topics.items[topic_id];
-        inline for (.{ types.Kind.sticks, types.Kind.airspeed }) |kind| {
-            const instance = if (kind == .sticks) self.selection.sticks else self.selection.airspeed;
+        inline for (types.kinds) |kind| {
+            const instance = @field(self.selection, @tagName(kind));
             if (instance != null and instance.? == topic.multi_id and std.mem.eql(u8, topic.name, topicName(kind))) {
                 const id = topic.schema_id orelse return error.MissingTopicSchema;
                 try profile(kind, c, id, d);
                 try ulog.decode.validatePayload(try ulog.schema.resolveLayout(c, id), payload);
                 d.setField("timestamp");
                 const time = try ulog.decode.timestamp(payload, try ulog.schema.findField(c, id, "timestamp"));
-                const list = if (kind == .sticks) &self.sticks else &self.airspeed;
+                const list = &@field(self, @tagName(kind));
                 if (list.items.len > 0 and time < list.items[list.items.len - 1].timestamp_us) return error.DecreasingTimestamp;
-                d.setField(validity(kind));
-                var valid = try ulog.decode.boolean(payload, try ulog.schema.findField(c, id, validity(kind)));
-                var values: [if (kind == .sticks) 4 else 1]f32 = undefined;
+                var valid = true;
+                if (validity(kind)) |name| {
+                    d.setField(name);
+                    valid = try ulog.decode.boolean(payload, try ulog.schema.findField(c, id, name));
+                }
+                var values: [4]f32 = @splat(0);
                 for (names(kind), 0..) |name, i| {
                     d.setField(name);
                     values[i] = try ulog.decode.float(payload, try ulog.schema.findField(c, id, name));
                     if (!std.math.isFinite(values[i])) valid = false;
                     if (kind == .sticks and std.math.isFinite(values[i]) and @abs(values[i]) > 1.001) return error.AxisOutOfRange;
                 }
-                const value: types.Value(kind) = if (kind == .sticks) .{ .roll = values[0], .pitch = values[1], .yaw = values[2], .throttle = (values[3] + 1) / 2 } else values[0];
+                const value: types.Value(kind) = switch (kind) {
+                    .sticks => .{ .roll = values[0], .pitch = values[1], .yaw = values[2], .throttle = (values[3] + 1) / 2 },
+                    .airspeed => values[0],
+                    .altitude => .{ .amsl_m = values[0] },
+                    .ground_speed => blk: {
+                        const speed = @sqrt(values[0] * values[0] + values[1] * values[1]);
+                        if (!std.math.isFinite(speed)) valid = false;
+                        break :blk speed;
+                    },
+                    .battery => blk: {
+                        if (values[0] < 0 or values[1] < 0 or values[2] < 0 or values[2] > 1) valid = false;
+                        break :blk .{ .voltage_v = values[0], .current_a = values[1], .remaining = values[2] };
+                    },
+                    .attitude => blk: {
+                        d.setField("q");
+                        const field = try ulog.schema.findField(c, id, "q");
+                        var q: [4]f32 = undefined;
+                        for (&q, 0..) |*v, i| v.* = @bitCast(try ulog.decode.integer(u32, payload, field.offset + i * 4));
+                        const attitude = quaternion(q);
+                        if (attitude == null) valid = false;
+                        break :blk attitude orelse .{ .roll = 0, .pitch = 0, .yaw = 0 };
+                    },
+                    .flight_mode => .{
+                        .nav_state = try byte(c, id, payload, "nav_state", d),
+                        .arming_state = try byte(c, id, payload, "arming_state", d),
+                    },
+                };
                 if (kind == .airspeed and std.math.isFinite(values[0]) and values[0] < 0) valid = false;
                 if (list.items.len >= self.limits.samples) return error.TooManySamples;
                 const size = @sizeOf(types.Sample(types.Value(kind)));
@@ -89,14 +146,17 @@ fn stream(comptime T: type, a: std.mem.Allocator, list: *std.ArrayList(types.Sam
     return .{ .samples = try list.toOwnedSlice(a), .path = owned_path };
 }
 pub fn extract(io: std.Io, allocator: std.mem.Allocator, inspected: *const ulog.Catalog, selection: Selection, d: *ulog.Diagnostic) !Candidate {
-    if (selection.sticks == null and selection.airspeed == null) return error.NoSelectedStreams;
+    var any = false;
+    inline for (types.kinds) |kind| {
+        if (@field(selection, @tagName(kind)) != null) any = true;
+    }
+    if (!any) return error.NoSelectedStreams;
     var e: Extractor = .{ .allocator = allocator, .selection = selection, .limits = inspected.limits };
-    defer e.sticks.deinit(allocator);
-    defer e.airspeed.deinit(allocator);
+    defer inline for (types.kinds) |kind| @field(e, @tagName(kind)).deinit(allocator);
     var rebuilt = try ulog.reader.scanFile(io, allocator, inspected.path, inspected.limits, inspected.identity, &e, d);
     defer rebuilt.deinit();
-    inline for (.{ types.Kind.sticks, types.Kind.airspeed }) |kind| {
-        const instance = if (kind == .sticks) selection.sticks else selection.airspeed;
+    inline for (types.kinds) |kind| {
+        const instance = @field(selection, @tagName(kind));
         if (instance) |id| {
             d.setTopic(topicName(kind), id);
             var found = false;
@@ -112,9 +172,33 @@ pub fn extract(io: std.Io, allocator: std.mem.Allocator, inspected: *const ulog.
     }
     var result: Candidate = .{};
     errdefer result.deinit(allocator);
-    if (selection.sticks != null) result.sticks = try stream(types.Sticks, allocator, &e.sticks, inspected.path);
-    if (selection.airspeed != null) result.airspeed = try stream(f32, allocator, &e.airspeed, inspected.path);
-    if (result.sticks) |s| try s.validate();
-    if (result.airspeed) |s| try s.validate();
+    inline for (types.kinds) |kind| {
+        if (@field(selection, @tagName(kind)) != null) @field(result, @tagName(kind)) = try stream(types.Value(kind), allocator, &@field(e, @tagName(kind)), inspected.path);
+        if (@field(result, @tagName(kind))) |s| try s.validate();
+    }
     return result;
+}
+
+fn byte(c: *ulog.Catalog, id: usize, payload: []const u8, name: []const u8, d: *ulog.Diagnostic) !u8 {
+    d.setField(name);
+    return ulog.decode.integer(u8, payload, (try ulog.schema.findField(c, id, name)).offset);
+}
+
+fn quaternion(input: [4]f32) ?types.Attitude {
+    var norm: f32 = 0;
+    for (input) |v| {
+        if (!std.math.isFinite(v)) return null;
+        norm += v * v;
+    }
+    if (!std.math.isFinite(norm) or norm < 0.000001 or @abs(norm - 1) > 0.01) return null;
+    const scale = @sqrt(norm);
+    const w = input[0] / scale;
+    const x = input[1] / scale;
+    const y = input[2] / scale;
+    const z = input[3] / scale;
+    return .{
+        .roll = std.math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)),
+        .pitch = std.math.asin(std.math.clamp(2 * (w * y - z * x), -1, 1)),
+        .yaw = std.math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)),
+    };
 }

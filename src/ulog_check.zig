@@ -21,7 +21,9 @@ pub fn main(init: std.process.Init) !void {
     for (c.topics.items, 0..) |topic, i| {
         try w.print("{s}/{d}: {d} records{s}; IDs", .{ topic.name, topic.multi_id, topic.records, if (topic.records == 0) " (subscribed, no data)" else "" });
         for (topic.subscription_ids.items) |id| try w.print(" {d}", .{id});
-        try w.print("; time {any}..{any}; sticks={any} airspeed={any}; layout={s}\n", .{ topic.first_timestamp, topic.last_timestamp, px4.compatible(.sticks, &c, i), px4.compatible(.airspeed, &c, i), if (topic.layout_failure) |err| @errorName(err) else "resolved" });
+        try w.print("; time {any}..{any};", .{ topic.first_timestamp, topic.last_timestamp });
+        inline for (@import("telemetry/types.zig").kinds) |kind| try w.print(" {s}={any}", .{ @tagName(kind), px4.compatible(kind, &c, i) });
+        try w.print("; layout={s}\n", .{if (topic.layout_failure) |err| @errorName(err) else "resolved"});
     }
     for ("IMPQLCSO") |kind| try w.print("Container {c}: {d}\n", .{ kind, c.counts[kind] });
     try w.print("Dropout duration total: {d} ms (no temporal invalidation)\n", .{c.dropout_duration_ms});
@@ -33,7 +35,14 @@ pub fn main(init: std.process.Init) !void {
         while (i < args.len) : (i += 2) {
             if (i + 1 >= args.len) return error.MissingInstance;
             const instance = if (std.mem.eql(u8, args[i + 1], "none")) null else try std.fmt.parseInt(u8, args[i + 1], 10);
-            if (std.mem.eql(u8, args[i], "--sticks-instance")) selection.sticks = instance else if (std.mem.eql(u8, args[i], "--airspeed-instance")) selection.airspeed = instance else return error.UnknownOption;
+            var recognized = false;
+            inline for (@import("telemetry/types.zig").kinds) |kind| {
+                if (std.mem.eql(u8, args[i], "--" ++ @tagName(kind) ++ "-instance")) {
+                    @field(selection, @tagName(kind)) = instance;
+                    recognized = true;
+                }
+            }
+            if (!recognized) return error.UnknownOption;
         }
         var candidate = px4.extract(init.io, init.gpa, &c, selection, &d) catch |err| {
             var message: [512:0]u8 = undefined;
@@ -44,9 +53,10 @@ pub fn main(init: std.process.Init) !void {
         defer candidate.deinit(init.gpa);
         var session: Session = .{ .allocator = init.gpa };
         defer session.deinit();
-        try session.replaceAll(candidate.sticks, candidate.airspeed);
+        try session.replaceSources(candidate);
         candidate = .{};
-        inline for (.{ "sticks", "airspeed" }) |field| {
+        inline for (@import("telemetry/types.zig").kinds) |kind| {
+            const field = @tagName(kind);
             if (@field(session, field)) |s| {
                 for (s.samples, 0..) |sample, index| {
                     // The final duplicate is the held measurement at this time.

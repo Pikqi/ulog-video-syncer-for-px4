@@ -16,7 +16,7 @@ pub fn main(init: std.process.Init) !void {
     // requiring UI automation or screenshots.
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const options = Args.parse(args[1..]) catch |err| {
-        std.log.err("Usage: ulog_syncer [--smoke-test] [--ulog path | --sticks-csv path --airspeed-csv path] [--] [video-path]", .{});
+        std.log.err("Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path | --sticks-csv path --airspeed-csv path] [--] [video-path]", .{});
         return err;
     };
 
@@ -85,10 +85,18 @@ pub fn main(init: std.process.Init) !void {
         player.load(try init.arena.allocator().dupeZ(u8, path));
     }
     var frames: usize = 0;
+    var startup_seek = options.start_seconds;
     const smoke_start = c.glfwGetTime();
     while (c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
         player.pollEvents();
+        // Wait for mpv's load and seekability notifications before seeking once.
+        if (startup_seek) |seconds| {
+            if (player.loaded and player.seekable and player.duration != null) {
+                player.seekAbsolute(seconds);
+                startup_seek = null;
+            }
+        }
         if (options.smoke_test) {
             if (player.errorMessage().len != 0) return error.VideoSmokeTestFailed;
             if (c.glfwGetTime() - smoke_start > 15) return error.SmokeTestTimeout;

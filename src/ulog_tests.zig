@@ -2,6 +2,96 @@ const std = @import("std");
 const ulog = @import("ulog.zig");
 const px4 = @import("telemetry/importers/px4_ulog.zig");
 
+fn extendedExtraction(a: std.mem.Allocator, path: []const u8) !void {
+    var d: ulog.Diagnostic = .{};
+    var catalog = try ulog.inspect(std.testing.io, a, path, .{}, &d);
+    defer catalog.deinit();
+    const selection = px4.defaults(&catalog);
+    try std.testing.expectEqual(@as(?u8, 0), selection.attitude);
+    try std.testing.expectEqual(@as(?u8, 0), selection.altitude);
+    try std.testing.expectEqual(@as(?u8, 0), selection.ground_speed);
+    try std.testing.expectEqual(@as(?u8, 0), selection.battery);
+    try std.testing.expectEqual(@as(?u8, 0), selection.flight_mode);
+    var candidate = try px4.extract(std.testing.io, a, &catalog, selection, &d);
+    defer candidate.deinit(a);
+    const types = @import("telemetry/types.zig");
+    try std.testing.expectApproxEqAbs(@as(f32, std.math.pi / 2.0), candidate.attitude.?.samples[0].value.yaw, 0.00001);
+    try std.testing.expect(!candidate.attitude.?.samples[1].valid);
+    try std.testing.expectEqual(@as(f32, -10), candidate.altitude.?.samples[0].value.amsl_m);
+    try std.testing.expectEqual(@as(f32, 5), candidate.ground_speed.?.samples[0].value);
+    try std.testing.expect(!candidate.ground_speed.?.samples[1].valid);
+    try std.testing.expectEqual(@as(f32, 0.75), candidate.battery.?.samples[0].value.remaining);
+    try std.testing.expect(!candidate.battery.?.samples[1].valid);
+    try std.testing.expectEqual(@as(u8, 14), candidate.flight_mode.?.samples[0].value.nav_state);
+    var session: @import("telemetry/session.zig") = .{ .allocator = a };
+    defer session.deinit();
+    try session.replaceSources(candidate);
+    candidate = .{};
+    try std.testing.expectEqual(@as(u64, 1000000), session.origin_us);
+    try std.testing.expectEqual(@as(f32, 5), session.snapshot(0).ground_speed.available);
+    try std.testing.expectEqual(types.Reason.invalid_sample, session.snapshot(1).battery.unavailable);
+    try std.testing.expectEqual(types.Reason.stale_sample, session.snapshot(0.6).altitude.unavailable);
+    try std.testing.expectEqual(types.Reason.no_video_position, session.snapshot(null).flight_mode.unavailable);
+    session.offset_seconds = 1;
+    try std.testing.expectEqual(types.Reason.invalid_sample, session.snapshot(0).attitude.unavailable);
+}
+
+test "extended ULog overlay profiles normalize values retain invalid data and clean up allocation failures" {
+    var f = try Fixture.init(1);
+    defer f.deinit();
+    try f.record('F', "vehicle_attitude:float[4] q;uint64_t timestamp;");
+    try f.record('F', "vehicle_global_position:uint64_t timestamp;float alt;");
+    try f.record('F', "vehicle_local_position:uint64_t timestamp;float vx;float vy;bool v_xy_valid;");
+    try f.record('F', "battery_status:uint64_t timestamp;float voltage_v;float current_a;float remaining;bool connected;");
+    try f.record('F', "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;");
+    inline for (.{ "vehicle_attitude", "vehicle_global_position", "vehicle_local_position", "battery_status", "vehicle_status" }, 0..) |name, i| try f.subscription(@intCast(i), 0, name);
+    var attitude: [24]u8 = @splat(0);
+    std.mem.writeInt(u32, attitude[0..4], @bitCast(@as(f32, @sqrt(0.5))), .little);
+    std.mem.writeInt(u32, attitude[12..16], @bitCast(@as(f32, @sqrt(0.5))), .little);
+    std.mem.writeInt(u64, attitude[16..24], 1000000, .little);
+    try f.sample(0, &attitude);
+    @memset(attitude[0..16], 0);
+    std.mem.writeInt(u64, attitude[16..24], 2000000, .little);
+    try f.sample(0, &attitude);
+    var altitude: [12]u8 = @splat(0);
+    std.mem.writeInt(u64, altitude[0..8], 1000000, .little);
+    std.mem.writeInt(u32, altitude[8..12], @bitCast(@as(f32, -10)), .little);
+    try f.sample(1, &altitude);
+    std.mem.writeInt(u64, altitude[0..8], 2000000, .little);
+    try f.sample(1, &altitude);
+    var speed: [17]u8 = @splat(0);
+    std.mem.writeInt(u64, speed[0..8], 1000000, .little);
+    std.mem.writeInt(u32, speed[8..12], @bitCast(@as(f32, 3)), .little);
+    std.mem.writeInt(u32, speed[12..16], @bitCast(@as(f32, 4)), .little);
+    speed[16] = 1;
+    try f.sample(2, &speed);
+    std.mem.writeInt(u64, speed[0..8], 2000000, .little);
+    speed[16] = 0;
+    try f.sample(2, &speed);
+    var battery: [21]u8 = @splat(0);
+    std.mem.writeInt(u64, battery[0..8], 1000000, .little);
+    std.mem.writeInt(u32, battery[8..12], @bitCast(@as(f32, 12)), .little);
+    std.mem.writeInt(u32, battery[12..16], @bitCast(@as(f32, 4)), .little);
+    std.mem.writeInt(u32, battery[16..20], @bitCast(@as(f32, 0.75)), .little);
+    battery[20] = 1;
+    try f.sample(3, &battery);
+    std.mem.writeInt(u64, battery[0..8], 2000000, .little);
+    std.mem.writeInt(u32, battery[16..20], @bitCast(@as(f32, -1)), .little);
+    try f.sample(3, &battery);
+    var mode: [10]u8 = @splat(0);
+    std.mem.writeInt(u64, mode[0..8], 1000000, .little);
+    mode[8] = 14;
+    mode[9] = 2;
+    try f.sample(4, &mode);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "extended.ulg", .data = f.bytes.items });
+    const path = try tmp.dir.realPathFileAlloc(std.testing.io, "extended.ulg", Fixture.a);
+    defer Fixture.a.free(path);
+    try extendedExtraction(Fixture.a, path);
+    try std.testing.checkAllAllocationFailures(Fixture.a, extendedExtraction, .{path});
+}
+
 const Fixture = struct {
     bytes: std.ArrayList(u8) = .empty,
     const a = std.testing.allocator;

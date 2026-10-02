@@ -6,4 +6,5 @@ test {
     _ = @import("telemetry/importers/csv.zig");
     _ = @import("telemetry/lookup.zig");
     _ = @import("telemetry/session.zig");
+    _ = @import("telemetry/horizon.zig");
 }

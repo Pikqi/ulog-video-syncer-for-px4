@@ -1,10 +1,38 @@
 const std = @import("std");
 
 pub const Sticks = struct { roll: f32, pitch: f32, yaw: f32, throttle: f32 };
-pub const Kind = enum { sticks, airspeed };
+pub const Attitude = struct { roll: f32, pitch: f32, yaw: f32 }; // radians
+pub const Altitude = struct { amsl_m: f32 };
+pub const Battery = struct { voltage_v: f32, current_a: f32, remaining: f32 };
+pub const FlightMode = struct { nav_state: u8, arming_state: u8 };
+pub const Kind = enum { sticks, airspeed, attitude, altitude, ground_speed, battery, flight_mode };
+pub const kinds = std.enums.values(Kind);
 pub fn Value(comptime kind: Kind) type {
-    return if (kind == .sticks) Sticks else f32;
+    return switch (kind) {
+        .sticks => Sticks,
+        .airspeed, .ground_speed => f32,
+        .attitude => Attitude,
+        .altitude => Altitude,
+        .battery => Battery,
+        .flight_mode => FlightMode,
+    };
 }
+pub const Sources = struct {
+    sticks: ?Stream(Sticks) = null,
+    airspeed: ?Stream(f32) = null,
+    attitude: ?Stream(Attitude) = null,
+    altitude: ?Stream(Altitude) = null,
+    ground_speed: ?Stream(f32) = null,
+    battery: ?Stream(Battery) = null,
+    flight_mode: ?Stream(FlightMode) = null,
+
+    pub fn deinit(self: *Sources, allocator: std.mem.Allocator) void {
+        inline for (kinds) |kind| {
+            if (@field(self, @tagName(kind))) |*s| s.deinit(allocator);
+        }
+        self.* = .{};
+    }
+};
 pub fn Sample(comptime T: type) type {
     return struct { timestamp_us: u64, value: T, valid: bool };
 }
@@ -29,7 +57,16 @@ pub fn Stream(comptime T: type) type {
                         if (!std.math.isFinite(axis) or @abs(axis) > 1.001) return error.InvalidNormalizedValue;
                     }
                     if (!std.math.isFinite(v.throttle) or v.throttle < 0 or v.throttle > 1.001) return error.InvalidNormalizedValue;
-                } else {
+                } else if (T == Attitude) {
+                    for ([_]f32{ sample.value.roll, sample.value.pitch, sample.value.yaw }) |v| {
+                        if (!std.math.isFinite(v)) return error.InvalidNormalizedValue;
+                    }
+                } else if (T == Altitude) {
+                    if (!std.math.isFinite(sample.value.amsl_m)) return error.InvalidNormalizedValue;
+                } else if (T == Battery) {
+                    const v = sample.value;
+                    if (!std.math.isFinite(v.voltage_v) or v.voltage_v < 0 or !std.math.isFinite(v.current_a) or v.current_a < 0 or !std.math.isFinite(v.remaining) or v.remaining < 0 or v.remaining > 1) return error.InvalidNormalizedValue;
+                } else if (T != FlightMode) {
                     if (!std.math.isFinite(sample.value) or sample.value < 0) return error.InvalidNormalizedValue;
                 }
             }
@@ -48,7 +85,42 @@ pub fn Result(comptime T: type) type {
 pub const Snapshot = struct {
     sticks: Result(Sticks) = .{ .unavailable = .not_loaded },
     airspeed: Result(f32) = .{ .unavailable = .not_loaded },
+    attitude: Result(Attitude) = .{ .unavailable = .not_loaded },
+    altitude: Result(Altitude) = .{ .unavailable = .not_loaded },
+    ground_speed: Result(f32) = .{ .unavailable = .not_loaded },
+    battery: Result(Battery) = .{ .unavailable = .not_loaded },
+    flight_mode: Result(FlightMode) = .{ .unavailable = .not_loaded },
 };
+
+// PX4 vehicle_status enum values. Preserve numeric codes for newer/custom modes.
+pub fn flightModeName(state: u8) []const u8 {
+    return switch (state) {
+        0 => "Manual",
+        1 => "Altitude",
+        2 => "Position",
+        3 => "Mission",
+        4 => "Hold",
+        5 => "Return",
+        6 => "Position slow",
+        14 => "Offboard",
+        15 => "Stabilized",
+        17 => "Takeoff",
+        18 => "Land",
+        19 => "Follow target",
+        20 => "Precision land",
+        21 => "Orbit",
+        22 => "VTOL takeoff",
+        else => "Unknown/custom",
+    };
+}
+
+pub fn armingStateName(state: u8) []const u8 {
+    return switch (state) {
+        1 => "Disarmed",
+        2 => "Armed",
+        else => "Unknown arming state",
+    };
+}
 
 test "stream contract rejects unsorted and nonnormalized samples" {
     var samples = [_]Sample(f32){
