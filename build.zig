@@ -29,6 +29,7 @@ pub fn build(b: *std.Build) void {
     exe.root_module.addIncludePath(b.path("src"));
     exe.root_module.addIncludePath(imgui_dep.path("dcimgui/master"));
     exe.root_module.linkSystemLibrary("glfw3", .{ .use_pkg_config = .force });
+    exe.root_module.linkSystemLibrary("mpv", .{ .use_pkg_config = .force });
     exe.root_module.addCMacro("GLFW_INCLUDE_NONE", "1");
     for ([_][]const u8{
         "dcimgui/master/backends/imgui_impl_glfw.cpp",
@@ -40,4 +41,14 @@ pub fn build(b: *std.Build) void {
     run.step.dependOn(b.getInstallStep());
     if (b.args) |args| run.addArgs(args);
     b.step("run", "Run the GLFW/OpenGL ImGui application").dependOn(&run.step);
+
+    const test_step = b.step("test", "Test playback helpers and arguments");
+    for ([_][]const u8{ "src/args.zig", "src/playback.zig" }) |source| {
+        const tests = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path(source),
+            .target = target,
+            .optimize = optimize,
+        }) });
+        test_step.dependOn(&b.addRunArtifact(tests).step);
+    }
 }

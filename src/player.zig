@@ -1,0 +1,174 @@
+const std = @import("std");
+const c = @import("c.zig").bindings;
+const playback = @import("playback.zig");
+const Player = @This();
+
+handle: *c.mpv_handle,
+renderer: *c.mpv_render_context,
+loaded: bool = false,
+loading: bool = false,
+paused: bool = true,
+seekable: bool = false,
+seeking: bool = false,
+eof: bool = false,
+position: ?f64 = null,
+duration: ?f64 = null,
+rendered_frames: usize = 0,
+video_ready: bool = false,
+error_buffer: [512:0]u8 = @splat(0),
+
+fn getProc(_: ?*anyopaque, name: [*c]const u8) callconv(.c) ?*anyopaque {
+    return @ptrCast(@constCast(c.glfwGetProcAddress(name)));
+}
+
+fn wake(_: ?*anyopaque) callconv(.c) void {
+    c.glfwPostEmptyEvent();
+}
+
+pub fn init() !Player {
+    const handle = c.mpv_create() orelse return error.MpvCreationFailed;
+    errdefer c.mpv_terminate_destroy(handle);
+    for ([_][2][*:0]const u8{
+        .{ "vo", "libmpv" },                 .{ "config", "no" },
+        .{ "input-default-bindings", "no" }, .{ "input-vo-keyboard", "no" },
+        .{ "osc", "no" },                    .{ "osd-level", "0" },
+        .{ "keep-open", "yes" },             .{ "pause", "yes" },
+    }) |option| {
+        if (c.mpv_set_option_string(handle, option[0], option[1]) < 0) return error.MpvOptionFailed;
+    }
+    if (c.mpv_initialize(handle) < 0) return error.MpvInitializationFailed;
+    var gl_params: c.mpv_opengl_init_params = .{ .get_proc_address = getProc, .get_proc_address_ctx = null };
+    var params = [_]c.mpv_render_param{
+        .{ .type = c.MPV_RENDER_PARAM_API_TYPE, .data = @ptrCast(@constCast(c.MPV_RENDER_API_TYPE_OPENGL)) },
+        .{ .type = c.MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, .data = &gl_params },
+        .{ .type = c.MPV_RENDER_PARAM_INVALID, .data = null },
+    };
+    var renderer: ?*c.mpv_render_context = null;
+    if (c.mpv_render_context_create(&renderer, handle, &params) < 0) return error.MpvRenderInitializationFailed;
+    errdefer c.mpv_render_context_free(renderer.?);
+    for ([_][*:0]const u8{ "time-pos", "duration", "pause", "seekable", "seeking", "eof-reached" }, 1..) |name, id| {
+        const format: c.mpv_format = if (id <= 2) c.MPV_FORMAT_DOUBLE else c.MPV_FORMAT_FLAG;
+        if (c.mpv_observe_property(handle, id, name, format) < 0) return error.MpvObserveFailed;
+    }
+    if (c.mpv_observe_property(handle, 7, "video-out-params/w", c.MPV_FORMAT_INT64) < 0) return error.MpvObserveFailed;
+    c.mpv_set_wakeup_callback(handle, wake, null);
+    c.mpv_render_context_set_update_callback(renderer.?, wake, null);
+    return .{ .handle = handle, .renderer = renderer.? };
+}
+
+pub fn deinit(self: *Player) void {
+    c.mpv_set_wakeup_callback(self.handle, null, null);
+    c.mpv_render_context_set_update_callback(self.renderer, null, null);
+    c.mpv_render_context_free(self.renderer);
+    c.mpv_terminate_destroy(self.handle);
+}
+
+fn check(self: *Player, result: c_int) bool {
+    if (result >= 0) return true;
+    _ = std.fmt.bufPrintZ(&self.error_buffer, "mpv: {s}", .{c.mpv_error_string(result)}) catch unreachable;
+    std.log.err("{s}", .{self.errorMessage()});
+    return false;
+}
+
+pub fn errorMessage(self: *const Player) [:0]const u8 {
+    return std.mem.sliceTo(&self.error_buffer, 0);
+}
+
+pub fn load(self: *Player, path: [:0]const u8) void {
+    if (path.len == 0) return;
+    // Consume notifications from the previous file before clearing its state.
+    self.pollEvents();
+    self.error_buffer[0] = 0;
+    self.loaded = false;
+    self.loading = true;
+    self.position = null;
+    self.duration = null;
+    self.seekable = false;
+    self.eof = false;
+    self.video_ready = false;
+    self.rendered_frames = 0;
+    self.setPaused(true);
+    var args = [_][*c]const u8{ "loadfile", path.ptr, "replace", null };
+    if (!self.check(c.mpv_command_async(self.handle, 1, &args))) self.loading = false;
+}
+
+pub fn setPaused(self: *Player, paused: bool) void {
+    var flag: c_int = @intFromBool(paused);
+    if (self.check(c.mpv_set_property_async(self.handle, 0, "pause", c.MPV_FORMAT_FLAG, &flag))) self.paused = paused;
+}
+
+pub fn togglePause(self: *Player) void {
+    if (!self.loaded) return;
+    if (self.eof) {
+        self.seekAbsolute(0);
+        self.setPaused(false);
+    } else self.setPaused(!self.paused);
+}
+
+pub fn seekAbsolute(self: *Player, seconds: f64) void {
+    if (!self.loaded or !self.seekable) return;
+    var buffer: [64]u8 = undefined;
+    const value = std.fmt.bufPrintZ(&buffer, "{d:.6}", .{playback.clampSeek(seconds, self.duration)}) catch unreachable;
+    var args = [_][*c]const u8{ "seek", value, "absolute+exact", null };
+    _ = self.check(c.mpv_command_async(self.handle, 0, &args));
+}
+
+pub fn seekRelative(self: *Player, seconds: f64) void {
+    self.seekAbsolute((self.position orelse return) + seconds);
+}
+
+pub fn pollEvents(self: *Player) void {
+    while (true) {
+        const event = c.mpv_wait_event(self.handle, 0).*;
+        switch (event.event_id) {
+            c.MPV_EVENT_NONE => break,
+            c.MPV_EVENT_FILE_LOADED => {
+                self.loaded = true;
+                self.loading = false;
+            },
+            c.MPV_EVENT_END_FILE => {
+                const end: *const c.mpv_event_end_file = @ptrCast(@alignCast(event.data));
+                if (end.reason == c.MPV_END_FILE_REASON_ERROR) {
+                    self.loading = false;
+                    self.loaded = false;
+                    _ = self.check(end.@"error");
+                }
+            },
+            c.MPV_EVENT_COMMAND_REPLY, c.MPV_EVENT_SET_PROPERTY_REPLY => {
+                if (!self.check(event.@"error") and event.reply_userdata == 1) self.loading = false;
+            },
+            c.MPV_EVENT_PROPERTY_CHANGE => {
+                const prop: *const c.mpv_event_property = @ptrCast(@alignCast(event.data));
+                if (event.reply_userdata == 7) {
+                    self.video_ready = prop.format == c.MPV_FORMAT_INT64 and @as(*const i64, @ptrCast(@alignCast(prop.data))).* > 0;
+                } else if (event.reply_userdata <= 2) {
+                    const value: ?f64 = if (prop.format == c.MPV_FORMAT_DOUBLE) @as(*const f64, @ptrCast(@alignCast(prop.data))).* else null;
+                    if (event.reply_userdata == 1) self.position = value else self.duration = value;
+                } else {
+                    const flag = prop.format == c.MPV_FORMAT_FLAG and @as(*const c_int, @ptrCast(@alignCast(prop.data))).* != 0;
+                    switch (event.reply_userdata) {
+                        3 => self.paused = flag,
+                        4 => self.seekable = flag,
+                        5 => self.seeking = flag,
+                        6 => self.eof = flag,
+                        else => {},
+                    }
+                }
+            },
+            else => {},
+        }
+    }
+}
+
+pub fn render(self: *Player, width: c_int, height: c_int) void {
+    _ = c.mpv_render_context_update(self.renderer);
+    if (!self.loaded) return;
+    var fbo: c.mpv_opengl_fbo = .{ .fbo = 0, .w = width, .h = height, .internal_format = 0 };
+    var flip: c_int = 1;
+    var params = [_]c.mpv_render_param{
+        .{ .type = c.MPV_RENDER_PARAM_OPENGL_FBO, .data = &fbo },
+        .{ .type = c.MPV_RENDER_PARAM_FLIP_Y, .data = &flip },
+        .{ .type = c.MPV_RENDER_PARAM_INVALID, .data = null },
+    };
+    if (self.check(c.mpv_render_context_render(self.renderer, &params)) and self.video_ready) self.rendered_frames += 1;
+}

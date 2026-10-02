@@ -2,6 +2,8 @@ const std = @import("std");
 const c = @import("c.zig").bindings;
 const Gl = @import("gl.zig");
 const Ui = @import("ui.zig");
+const Player = @import("player.zig");
+const Args = @import("args.zig").Args;
 
 fn glfwError(code: c_int, description: [*c]const u8) callconv(.c) void {
     std.log.err("GLFW ({d}): {s}", .{ code, if (description != null) std.mem.span(description) else "unknown error" });
@@ -11,15 +13,10 @@ pub fn main(init: std.process.Init) !void {
     // A bounded run exercises real rendering and orderly shutdown without
     // requiring UI automation or screenshots.
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    var smoke_test = false;
-    for (args[1..]) |arg| {
-        if (std.mem.eql(u8, arg, "--smoke-test")) {
-            smoke_test = true;
-        } else {
-            std.log.err("Unknown argument: {s}. Supported: --smoke-test", .{arg});
-            return error.InvalidArgument;
-        }
-    }
+    const options = Args.parse(args[1..]) catch |err| {
+        std.log.err("Usage: ulog_syncer [--smoke-test] [--] [video-path]", .{});
+        return err;
+    };
 
     _ = c.glfwSetErrorCallback(glfwError);
     if (c.glfwInit() == c.GLFW_FALSE) return error.GlfwInitializationFailed;
@@ -33,6 +30,8 @@ pub fn main(init: std.process.Init) !void {
     c.glfwMakeContextCurrent(window);
     c.glfwSwapInterval(1);
     const gl = try Gl.init();
+    var player = try Player.init();
+    defer player.deinit();
 
     const context = c.ImGui_CreateContext(null) orelse return error.ImguiContextCreationFailed;
     defer c.ImGui_DestroyContext(context);
@@ -55,9 +54,19 @@ pub fn main(init: std.process.Init) !void {
         }});
     }
     var ui: Ui = .{};
+    if (options.path) |path| {
+        ui.setPath(path);
+        player.load(try init.arena.allocator().dupeZ(u8, path));
+    }
     var frames: usize = 0;
+    const smoke_start = c.glfwGetTime();
     while (c.glfwWindowShouldClose(window) == c.GLFW_FALSE) {
         c.glfwPollEvents();
+        player.pollEvents();
+        if (options.smoke_test) {
+            if (player.errorMessage().len != 0) return error.VideoSmokeTestFailed;
+            if (c.glfwGetTime() - smoke_start > 15) return error.SmokeTestTimeout;
+        }
         var width: c_int = 0;
         var height: c_int = 0;
         c.glfwGetFramebufferSize(window, &width, &height);
@@ -69,15 +78,16 @@ pub fn main(init: std.process.Init) !void {
         c.cImGui_ImplOpenGL3_NewFrame();
         c.cImGui_ImplGlfw_NewFrame();
         c.ImGui_NewFrame();
-        if (ui.draw()) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        if (ui.draw(&player)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         c.ImGui_Render();
 
         gl.clearFramebuffer(width, height);
-        // Milestone 2 will render video here, before the UI overlay.
+        player.render(width, height);
         c.cImGui_ImplOpenGL3_RenderDrawData(c.ImGui_GetDrawData());
         c.glfwSwapBuffers(window);
+        c.mpv_render_context_report_swap(player.renderer);
         frames += 1;
-        if (smoke_test and frames >= 60) break;
+        if (options.smoke_test and frames >= 60 and (options.path == null or player.rendered_frames >= 10)) break;
     }
-    if (smoke_test) std.log.info("Smoke test rendered {d} frames; shutting down", .{frames});
+    if (options.smoke_test) std.log.info("Smoke test rendered {d} UI frames, {d} video frames; shutting down", .{ frames, player.rendered_frames });
 }

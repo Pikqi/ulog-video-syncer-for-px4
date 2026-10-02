@@ -3,3 +3,5 @@
 #include "dcimgui.h"
 #include "backends/dcimgui_impl_glfw.h"
 #include "backends/dcimgui_impl_opengl3.h"
+#include <mpv/client.h>
+#include <mpv/render_gl.h>
