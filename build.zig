@@ -43,7 +43,7 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Run the GLFW/OpenGL ImGui application").dependOn(&run.step);
 
     const test_step = b.step("test", "Test playback, arguments, telemetry and shortcuts");
-    for ([_][]const u8{ "src/args.zig", "src/playback.zig", "src/telemetry_tests.zig", "src/shortcuts.zig" }) |source| {
+    for ([_][]const u8{ "src/args.zig", "src/playback.zig", "src/telemetry_tests.zig", "src/shortcuts.zig", "src/folder.zig" }) |source| {
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(source),
             .target = target,

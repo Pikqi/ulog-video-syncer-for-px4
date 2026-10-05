@@ -5,6 +5,7 @@ const Player = @import("player.zig");
 const playback = @import("playback.zig");
 const TelemetrySession = @import("telemetry/session.zig");
 const TelemetryUi = @import("telemetry/ui.zig");
+const Folder = @import("folder.zig");
 
 path: [4096:0]u8 = @splat(0),
 seek_preview: f32 = 0,
@@ -18,11 +19,26 @@ pub fn setPath(self: *Ui, path: []const u8) void {
 }
 
 /// Returns true when the user requests application shutdown.
-pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle: std.Io) bool {
+pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle: std.Io, folder: *Folder) bool {
     var quit = false;
     c.ImGui_SetNextWindowPos(.{ .x = 24, .y = 24 }, c.ImGuiCond_FirstUseEver);
     c.ImGui_SetNextWindowSize(.{ .x = 520, .y = 590 }, c.ImGuiCond_FirstUseEver);
     if (c.ImGui_Begin("Ulog Syncer", null, 0)) {
+        if (folder.path) |path| {
+            c.ImGui_TextUnformatted(path);
+            if (drawFileArrows("Videos", "##videos", &folder.videos, player.loading)) |video| {
+                self.setPath(video);
+                self.dragging = false;
+                player.load(video);
+            }
+            if (drawFileArrows("ULogs", "##logs", &folder.logs, false)) |log| {
+                self.telemetry.setLogPath(log);
+                if (self.telemetry.log_source.inspect(io_handle, telemetry.allocator, log)) {
+                    _ = self.telemetry.log_source.importSelected(io_handle, telemetry);
+                }
+            }
+            c.ImGui_Separator();
+        }
         _ = c.ImGui_InputText("Video path", &self.path, self.path.len, 0);
         c.ImGui_BeginDisabled(player.loading);
         if (c.ImGui_Button("Open")) player.load(std.mem.sliceTo(&self.path, 0));
@@ -71,4 +87,26 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
     c.ImGui_End();
     TelemetryUi.drawOverlay(telemetry, telemetry.snapshot(player.position));
     return quit;
+}
+
+/// Cursor labels describe the selected folder entry; active paths are shown
+/// separately below, including when an import fails or a manual path is used.
+fn drawFileArrows(label: [*:0]const u8, id: [*:0]const u8, files: *Folder.Files, busy: bool) ?[:0]const u8 {
+    c.ImGui_PushID(id);
+    defer c.ImGui_PopID();
+    c.ImGui_TextUnformatted(label);
+    c.ImGui_SameLine();
+    c.ImGui_BeginDisabled(busy or files.paths.items.len < 2);
+    var selected: ?[:0]const u8 = null;
+    if (c.ImGui_ArrowButton("previous", c.ImGuiDir_Left)) selected = files.step(false);
+    c.ImGui_SameLine();
+    if (c.ImGui_ArrowButton("next", c.ImGuiDir_Right)) selected = files.step(true);
+    c.ImGui_EndDisabled();
+    c.ImGui_SameLine();
+    var buffer: [512]u8 = undefined;
+    c.ImGui_TextUnformatted(if (files.current()) |path|
+        std.fmt.bufPrintZ(&buffer, "{d}/{d}: {s}", .{ files.index + 1, files.paths.items.len, std.fs.path.basename(path) }) catch "Selected file (long name)"
+    else
+        "No matching files");
+    return selected;
 }

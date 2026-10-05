@@ -6,6 +6,7 @@ const Player = @import("player.zig");
 const Shortcuts = @import("shortcuts.zig");
 const Args = @import("args.zig").Args;
 const TelemetrySession = @import("telemetry/session.zig");
+const Folder = @import("folder.zig");
 
 fn glfwError(code: c_int, description: [*c]const u8) callconv(.c) void {
     std.log.err("GLFW ({d}): {s}", .{ code, if (description != null) std.mem.span(description) else "unknown error" });
@@ -16,9 +17,21 @@ pub fn main(init: std.process.Init) !void {
     // requiring UI automation or screenshots.
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const options = Args.parse(args[1..]) catch |err| {
-        std.log.err("Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path] [--] [video-path]", .{});
+        std.log.err("Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path] [--] [video-or-folder-path]", .{});
         return err;
     };
+
+    var folder: Folder = .{};
+    defer folder.deinit(init.gpa);
+    var video_path = options.path;
+    if (options.path) |path| {
+        const stat = try std.Io.Dir.cwd().statFile(init.io, path, .{});
+        if (stat.kind == .directory) {
+            folder = try Folder.scan(init.io, init.gpa, path);
+            video_path = folder.videos.current();
+            if (options.start_seconds != null and video_path == null) return error.NoVideoForStartupSeek;
+        }
+    }
 
     _ = c.glfwSetErrorCallback(glfwError);
     if (c.glfwInit() == c.GLFW_FALSE) return error.GlfwInitializationFailed;
@@ -62,14 +75,16 @@ pub fn main(init: std.process.Init) !void {
     defer ui.telemetry.deinit(init.gpa);
     var telemetry: TelemetrySession = .{ .allocator = init.gpa };
     defer telemetry.deinit();
-    if (options.ulog) |path| {
+    if (options.ulog orelse folder.logs.current()) |path| {
         ui.telemetry.setLogPath(path);
         if (!ui.telemetry.log_source.inspect(init.io, init.gpa, path) or !ui.telemetry.log_source.importSelected(init.io, &telemetry)) {
             std.log.err("{s}", .{std.mem.sliceTo(&ui.telemetry.log_source.message, 0)});
-            return error.ULogStartupImportFailed;
+            // Explicit startup imports remain strict. Folder browsing allows
+            // skipping an unsupported/broken first log using the arrows.
+            if (options.ulog != null) return error.ULogStartupImportFailed;
         }
     }
-    if (options.path) |path| {
+    if (video_path) |path| {
         ui.setPath(path);
         player.load(try init.arena.allocator().dupeZ(u8, path));
     }
@@ -101,7 +116,7 @@ pub fn main(init: std.process.Init) !void {
         c.cImGui_ImplOpenGL3_NewFrame();
         c.cImGui_ImplGlfw_NewFrame();
         c.ImGui_NewFrame();
-        if (ui.draw(&player, &telemetry, init.io)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        if (ui.draw(&player, &telemetry, init.io, &folder)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         shortcuts.dispatch(&player, io.*.WantCaptureKeyboard, io.*.WantTextInput);
         c.ImGui_Render();
 
@@ -111,7 +126,7 @@ pub fn main(init: std.process.Init) !void {
         c.glfwSwapBuffers(window);
         c.mpv_render_context_report_swap(player.renderer);
         frames += 1;
-        if (options.smoke_test and frames >= 60 and (options.path == null or player.rendered_frames >= 10)) break;
+        if (options.smoke_test and frames >= 60 and (video_path == null or player.rendered_frames >= 10)) break;
     }
     if (options.smoke_test) std.log.info("Smoke test rendered {d} UI frames, {d} video frames; shutting down", .{ frames, player.rendered_frames });
 }

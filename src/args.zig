@@ -63,6 +63,13 @@ test "arguments accept a spaced path and smoke flag" {
     try std.testing.expectEqualStrings("--video", (try Args.parse(&.{ "--", "--video" })).path.?);
 }
 
+test "folder argument uses the same positional slot as video" {
+    const args = try Args.parse(&.{ "--start", "30", "--ulog", "override.ulg", "flight folder/" });
+    try std.testing.expectEqualStrings("flight folder/", args.path.?);
+    try std.testing.expectEqualStrings("override.ulg", args.ulog.?);
+    try std.testing.expectEqual(@as(f64, 30), args.start_seconds.?);
+}
+
 test "ULog startup rejects repeated and missing source arguments" {
     const a = try Args.parse(&.{ "--smoke-test", "--ulog", "a log.ulg", "video.mp4" });
     try std.testing.expectEqualStrings("a log.ulg", a.ulog.?);
