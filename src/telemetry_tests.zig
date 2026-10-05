@@ -6,4 +6,5 @@ test {
     _ = @import("telemetry/horizon.zig");
     _ = @import("telemetry/path.zig");
     _ = @import("telemetry/summary.zig");
+    _ = @import("telemetry/plot.zig");
 }

@@ -12,6 +12,8 @@ position: ?types.Stream(types.Position) = null,
 ground_speed: ?types.Stream(f32) = null,
 battery: ?types.Stream(types.Battery) = null,
 flight_mode: ?types.Stream(types.FlightMode) = null,
+vibration: ?types.Stream(f32) = null,
+revision: u64 = 0,
 origin_us: u64 = 0,
 offset_seconds: f64 = 0,
 message: [512:0]u8 = @splat(0),
@@ -62,6 +64,7 @@ pub fn unload(self: *Session, comptime kind: types.Kind) void {
 }
 
 fn sourcesChanged(self: *Session) void {
+    self.revision +%= 1;
     var origin: ?u64 = null;
     inline for (types.kinds) |kind| {
         if (@field(self, @tagName(kind))) |stream| origin = @min(origin orelse stream.samples[0].timestamp_us, stream.samples[0].timestamp_us);

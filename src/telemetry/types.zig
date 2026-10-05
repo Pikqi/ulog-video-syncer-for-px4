@@ -6,12 +6,12 @@ pub const Altitude = struct { amsl_m: f32 };
 pub const Battery = struct { voltage_v: f32, current_a: f32, remaining: f32 };
 pub const FlightMode = struct { nav_state: u8, arming_state: u8 };
 pub const Position = struct { latitude_deg: f64, longitude_deg: f64 };
-pub const Kind = enum { sticks, airspeed, attitude, altitude, position, ground_speed, battery, flight_mode };
+pub const Kind = enum { sticks, airspeed, attitude, altitude, position, ground_speed, battery, flight_mode, vibration };
 pub const kinds = std.enums.values(Kind);
 pub fn Value(comptime kind: Kind) type {
     return switch (kind) {
         .sticks => Sticks,
-        .airspeed, .ground_speed => f32,
+        .airspeed, .ground_speed, .vibration => f32,
         .attitude => Attitude,
         .altitude => Altitude,
         .position => Position,
@@ -28,6 +28,7 @@ pub const Sources = struct {
     ground_speed: ?Stream(f32) = null,
     battery: ?Stream(Battery) = null,
     flight_mode: ?Stream(FlightMode) = null,
+    vibration: ?Stream(f32) = null,
 
     pub fn deinit(self: *Sources, allocator: std.mem.Allocator) void {
         inline for (kinds) |kind| {
@@ -97,6 +98,7 @@ pub const Snapshot = struct {
     ground_speed: Result(f32) = .{ .unavailable = .not_loaded },
     battery: Result(Battery) = .{ .unavailable = .not_loaded },
     flight_mode: Result(FlightMode) = .{ .unavailable = .not_loaded },
+    vibration: Result(f32) = .{ .unavailable = .not_loaded },
 };
 
 // PX4 vehicle_status enum values. Preserve numeric codes for newer/custom modes.

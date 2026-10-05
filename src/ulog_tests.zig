@@ -12,6 +12,7 @@ fn extendedExtraction(a: std.mem.Allocator, path: []const u8) !void {
     try std.testing.expectEqual(@as(?u8, 0), selection.ground_speed);
     try std.testing.expectEqual(@as(?u8, 0), selection.battery);
     try std.testing.expectEqual(@as(?u8, 0), selection.flight_mode);
+    try std.testing.expectEqual(@as(?u8, 0), selection.vibration);
     var candidate = try px4.extract(std.testing.io, a, &catalog, selection, &d);
     defer candidate.deinit(a);
     const types = @import("telemetry/types.zig");
@@ -23,6 +24,8 @@ fn extendedExtraction(a: std.mem.Allocator, path: []const u8) !void {
     try std.testing.expectEqual(@as(f32, 0.75), candidate.battery.?.samples[0].value.remaining);
     try std.testing.expect(!candidate.battery.?.samples[1].valid);
     try std.testing.expectEqual(@as(u8, 14), candidate.flight_mode.?.samples[0].value.nav_state);
+    try std.testing.expectEqual(@as(f32, 6), candidate.vibration.?.samples[0].value);
+    try std.testing.expect(!candidate.vibration.?.samples[1].valid);
     var session: @import("telemetry/session.zig") = .{ .allocator = a };
     defer session.deinit();
     try session.replaceSources(candidate);
@@ -44,6 +47,7 @@ test "extended ULog overlay profiles normalize values retain invalid data and cl
     try f.record('F', "vehicle_local_position:uint64_t timestamp;float vx;float vy;bool v_xy_valid;");
     try f.record('F', "battery_status:uint64_t timestamp;float voltage_v;float current_a;float remaining;bool connected;");
     try f.record('F', "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;");
+    try f.record('F', "vehicle_imu_status:uint64_t timestamp;float accel_vibration_metric;");
     inline for (.{ "vehicle_attitude", "vehicle_global_position", "vehicle_local_position", "battery_status", "vehicle_status" }, 0..) |name, i| try f.subscription(@intCast(i), 0, name);
     var attitude: [24]u8 = @splat(0);
     std.mem.writeInt(u32, attitude[0..4], @bitCast(@as(f32, @sqrt(0.5))), .little);
@@ -83,6 +87,14 @@ test "extended ULog overlay profiles normalize values retain invalid data and cl
     mode[8] = 14;
     mode[9] = 2;
     try f.sample(4, &mode);
+    try f.subscription(5, 0, "vehicle_imu_status");
+    var vibration: [12]u8 = @splat(0);
+    std.mem.writeInt(u64, vibration[0..8], 1000000, .little);
+    std.mem.writeInt(u32, vibration[8..12], @bitCast(@as(f32, 6)), .little);
+    try f.sample(5, &vibration);
+    std.mem.writeInt(u64, vibration[0..8], 2000000, .little);
+    std.mem.writeInt(u32, vibration[8..12], @bitCast(std.math.nan(f32)), .little);
+    try f.sample(5, &vibration);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "extended.ulg", .data = f.bytes.items });

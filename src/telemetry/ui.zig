@@ -159,6 +159,7 @@ fn flightSummary(session: *const Session) void {
         .ground_speed = session.ground_speed,
         .battery = session.battery,
         .flight_mode = session.flight_mode,
+        .vibration = session.vibration,
     };
     const value = summary.calculate(&sources);
     c.ImGui_Separator();

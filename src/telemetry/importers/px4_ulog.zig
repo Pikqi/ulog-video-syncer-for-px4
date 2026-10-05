@@ -2,7 +2,7 @@ const std = @import("std");
 const ulog = @import("../../ulog.zig");
 const types = @import("../types.zig");
 
-pub const Selection = struct { sticks: ?u8 = null, airspeed: ?u8 = null, attitude: ?u8 = null, altitude: ?u8 = null, position: ?u8 = null, ground_speed: ?u8 = null, battery: ?u8 = null, flight_mode: ?u8 = null };
+pub const Selection = struct { sticks: ?u8 = null, airspeed: ?u8 = null, attitude: ?u8 = null, altitude: ?u8 = null, position: ?u8 = null, ground_speed: ?u8 = null, battery: ?u8 = null, flight_mode: ?u8 = null, vibration: ?u8 = null };
 pub const Candidate = types.Sources;
 pub fn topicName(comptime kind: types.Kind) []const u8 {
     return switch (kind) {
@@ -14,12 +14,14 @@ pub fn topicName(comptime kind: types.Kind) []const u8 {
         .ground_speed => "vehicle_local_position",
         .battery => "battery_status",
         .flight_mode => "vehicle_status",
+        .vibration => "vehicle_imu_status",
     };
 }
 fn names(comptime kind: types.Kind) []const []const u8 {
     return switch (kind) {
         .sticks => &.{ "roll", "pitch", "yaw", "throttle" },
         .airspeed => &.{"indicated_airspeed_m_s"},
+        .vibration => &.{"accel_vibration_metric"},
         .altitude => &.{"alt"},
         .position => &.{},
         .ground_speed => &.{ "vx", "vy" },
@@ -86,6 +88,7 @@ const Extractor = struct {
     ground_speed: std.ArrayList(types.Sample(f32)) = .empty,
     battery: std.ArrayList(types.Sample(types.Battery)) = .empty,
     flight_mode: std.ArrayList(types.Sample(types.FlightMode)) = .empty,
+    vibration: std.ArrayList(types.Sample(f32)) = .empty,
     bytes: usize = 0,
 
     pub fn data(self: *@This(), c: *ulog.Catalog, topic_id: usize, payload: []const u8, d: *ulog.Diagnostic) !void {
@@ -114,7 +117,7 @@ const Extractor = struct {
                 }
                 const value: types.Value(kind) = switch (kind) {
                     .sticks => .{ .roll = values[0], .pitch = values[1], .yaw = values[2], .throttle = (values[3] + 1) / 2 },
-                    .airspeed => values[0],
+                    .airspeed, .vibration => values[0],
                     .altitude => .{ .amsl_m = values[0] },
                     .position => blk: {
                         const lat = coordinate(c, id, payload, "lat", d) catch null;
@@ -145,7 +148,7 @@ const Extractor = struct {
                         .arming_state = try byte(c, id, payload, "arming_state", d),
                     },
                 };
-                if (kind == .airspeed and std.math.isFinite(values[0]) and values[0] < 0) valid = false;
+                if ((kind == .airspeed or kind == .vibration) and std.math.isFinite(values[0]) and values[0] < 0) valid = false;
                 if (list.items.len >= self.limits.samples) return error.TooManySamples;
                 const size = @sizeOf(types.Sample(types.Value(kind)));
                 if (size > self.limits.sample_bytes -| self.bytes) return error.SampleAllocationLimit;
