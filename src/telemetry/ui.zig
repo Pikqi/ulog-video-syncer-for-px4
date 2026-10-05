@@ -6,6 +6,7 @@ const LogSource = @import("log_source.zig");
 const px4 = @import("importers/px4_ulog.zig");
 const horizon = @import("horizon.zig");
 const path_view = @import("path.zig");
+const summary = @import("summary.zig");
 const Ui = @This();
 
 log_path: [4096:0]u8 = @splat(0),
@@ -143,8 +144,32 @@ pub fn drawOverlay(session: *const Session, snapshot: types.Snapshot) void {
             .unavailable => |reason| missing("Flight mode", reason),
         }
         flightPath(session, snapshot.position);
+        flightSummary(session);
     }
     c.ImGui_End();
+}
+
+fn flightSummary(session: *const Session) void {
+    const sources: types.Sources = .{
+        .sticks = session.sticks,
+        .airspeed = session.airspeed,
+        .attitude = session.attitude,
+        .altitude = session.altitude,
+        .position = session.position,
+        .ground_speed = session.ground_speed,
+        .battery = session.battery,
+        .flight_mode = session.flight_mode,
+    };
+    const value = summary.calculate(&sources);
+    c.ImGui_Separator();
+    c.ImGui_TextUnformatted("Flight summary");
+    var buffer: [256]u8 = undefined;
+    if (value.duration_s) |v| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Duration: {d:.1} s", .{v}) catch unreachable) else c.ImGui_TextUnformatted("Duration: unavailable");
+    if (value.distance_m) |v| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "GPS distance: {d:.1} m", .{v}) catch unreachable);
+    if (value.altitude_min_m != null) c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Altitude: {d:.1} .. {d:.1} m AMSL", .{ value.altitude_min_m.?, value.altitude_max_m.? }) catch unreachable);
+    if (value.peak_ground_speed_m_s) |v| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Peak ground speed: {d:.2} m/s", .{v}) catch unreachable);
+    if (value.peak_airspeed_m_s) |v| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Peak indicated airspeed: {d:.2} m/s", .{v}) catch unreachable);
+    if (value.battery_min_remaining != null) c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Battery remaining: {d:.0}% .. {d:.0}%", .{ value.battery_min_remaining.? * 100, value.battery_max_remaining.? * 100 }) catch unreachable);
 }
 
 fn flightPath(session: *const Session, current: types.Result(types.Position)) void {
