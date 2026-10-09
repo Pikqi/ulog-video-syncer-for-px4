@@ -117,7 +117,7 @@ pub fn main(init: std.process.Init) !void {
         c.cImGui_ImplGlfw_NewFrame();
         c.ImGui_NewFrame();
         if (ui.draw(&player, &telemetry, init.io, &folder)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
-        shortcuts.dispatch(&player, io.*.WantCaptureKeyboard, io.*.WantTextInput);
+        shortcuts.dispatch(&player, &ui, io.*.WantCaptureKeyboard, io.*.WantTextInput);
         c.ImGui_Render();
 
         gl.clearFramebuffer(width, height);

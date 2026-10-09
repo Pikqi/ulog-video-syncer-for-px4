@@ -39,6 +39,24 @@ fn extendedExtraction(a: std.mem.Allocator, path: []const u8) !void {
     try std.testing.expectEqual(types.Reason.invalid_sample, session.snapshot(0).attitude.unavailable);
 }
 
+fn graphExtraction(a: std.mem.Allocator, path: []const u8) !void {
+    var d: ulog.Diagnostic = .{};
+    var catalog = try ulog.inspect(std.testing.io, a, path, .{}, &d);
+    defer catalog.deinit();
+    var set = try @import("telemetry/importers/px4_graphs.zig").extract(std.testing.io, a, &catalog, &d);
+    defer set.deinit(a);
+    try std.testing.expectEqual(@as(usize, 3), set.count(.roll) + set.count(.pitch) + set.count(.yaw));
+    try std.testing.expectEqual(@as(usize, 1), set.count(.vibration));
+    try std.testing.expectEqual(@as(usize, 3), set.count(.power));
+    try std.testing.expectEqual(@as(u64, 1000000), set.origin_us);
+    var saw_invalid = false;
+    for (set.series.items) |s| {
+        if (s.group == .yaw) try std.testing.expectApproxEqAbs(@as(f32, 90), s.samples.items[0].value, 0.001);
+        if (s.group == .vibration) saw_invalid = !s.samples.items[1].valid;
+    }
+    try std.testing.expect(saw_invalid);
+}
+
 test "extended ULog overlay profiles normalize values retain invalid data and clean up allocation failures" {
     var f = try Fixture.init(1);
     defer f.deinit();
@@ -102,6 +120,8 @@ test "extended ULog overlay profiles normalize values retain invalid data and cl
     defer Fixture.a.free(path);
     try extendedExtraction(Fixture.a, path);
     try std.testing.checkAllAllocationFailures(Fixture.a, extendedExtraction, .{path});
+    try graphExtraction(Fixture.a, path);
+    try std.testing.checkAllAllocationFailures(Fixture.a, graphExtraction, .{path});
 }
 
 const Fixture = struct {
@@ -139,6 +159,51 @@ const Fixture = struct {
         try f.record('D', b[0 .. 2 + bytes.len]);
     }
 };
+
+test "graph importer expands FIFO clock and nested ESC arrays across instances" {
+    var f = try Fixture.init(1);
+    defer f.deinit();
+    try f.record('F', "sensor_accel_fifo:uint64_t timestamp;uint64_t timestamp_sample;float dt;float scale;uint8_t samples;int16_t[2] x;int16_t[2] y;int16_t[2] z;");
+    try f.record('F', "esc_report:int32_t esc_rpm;");
+    try f.record('F', "esc_status:uint64_t timestamp;esc_report[2] esc;");
+    try f.subscription(1, 1, "sensor_accel_fifo");
+    try f.subscription(2, 0, "esc_status");
+    var fifo: [37]u8 = @splat(0);
+    std.mem.writeInt(u64, fifo[0..8], 1000100, .little);
+    std.mem.writeInt(u64, fifo[8..16], 1000000, .little);
+    std.mem.writeInt(u32, fifo[16..20], @bitCast(@as(f32, 100)), .little);
+    std.mem.writeInt(u32, fifo[20..24], @bitCast(@as(f32, 0.5)), .little);
+    fifo[24] = 2;
+    std.mem.writeInt(i16, fifo[25..27], -10, .little);
+    std.mem.writeInt(i16, fifo[27..29], 20, .little);
+    try f.sample(1, &fifo);
+    var esc: [16]u8 = @splat(0);
+    std.mem.writeInt(u64, esc[0..8], 1000000, .little);
+    std.mem.writeInt(i32, esc[8..12], 1000, .little);
+    std.mem.writeInt(i32, esc[12..16], 2000, .little);
+    try f.sample(2, &esc);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "graphs.ulg", .data = f.bytes.items });
+    const path = try tmp.dir.realPathFileAlloc(std.testing.io, "graphs.ulg", Fixture.a);
+    defer Fixture.a.free(path);
+    var source: @import("telemetry/log_source.zig") = .{};
+    defer source.deinit(Fixture.a);
+    var session: @import("telemetry/session.zig") = .{ .allocator = Fixture.a };
+    defer session.deinit();
+    try std.testing.expect(source.inspect(std.testing.io, Fixture.a, path));
+    try std.testing.expect(source.importSelected(std.testing.io, &session));
+    try std.testing.expectEqual(@as(usize, 3), source.graphs.count(.fifo_accel));
+    try std.testing.expectEqual(@as(usize, 2), source.graphs.count(.rpm));
+    try std.testing.expectEqual(@as(u64, 1000000), session.origin_us);
+    for (source.graphs.series.items) |s| {
+        if (s.group == .fifo_accel and std.mem.indexOf(u8, s.label, ": x ") != null) {
+            try std.testing.expectEqual(@as(f32, -5), s.samples.items[0].value);
+            try std.testing.expectEqual(@as(f32, 10), s.samples.items[1].value);
+            try std.testing.expectEqual(@as(u64, 1000100), s.samples.items[1].timestamp_us);
+        }
+    }
+}
 fn inspectBytes(a: std.mem.Allocator, bytes: []const u8, limits: ulog.Limits, d: *ulog.Diagnostic) !ulog.Catalog {
     var c = ulog.Catalog.init(a, limits);
     errdefer c.deinit();

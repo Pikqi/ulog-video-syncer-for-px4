@@ -6,20 +6,22 @@ const playback = @import("playback.zig");
 const TelemetrySession = @import("telemetry/session.zig");
 const TelemetryUi = @import("telemetry/ui.zig");
 const Folder = @import("folder.zig");
-const PlotWidget = @import("telemetry/plot_ui.zig");
-const plot = @import("telemetry/plot.zig");
+const GraphUi = @import("telemetry/graphs_ui.zig");
 
 path: [4096:0]u8 = @splat(0),
 seek_preview: f32 = 0,
 dragging: bool = false,
 telemetry: TelemetryUi = .{},
-vibration_plot: PlotWidget = .{},
+graphs: GraphUi = .{},
 show_graphs: bool = true,
 
 pub fn setPath(self: *Ui, path: []const u8) void {
     const len = @min(path.len, self.path.len - 1);
     @memcpy(self.path[0..len], path[0..len]);
     self.path[len] = 0;
+}
+pub fn toggleGraphs(self: *Ui) void {
+    self.show_graphs = !self.show_graphs;
 }
 
 /// Returns true when the user requests application shutdown.
@@ -97,29 +99,15 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
 
 fn drawGraphs(self: *Ui, player: *Player, telemetry: *const TelemetrySession) void {
     const display = c.ImGui_GetIO().*.DisplaySize;
-    const height = @min(260, display.y * 0.4);
-    c.ImGui_SetNextWindowPos(.{ .x = 0, .y = display.y - height }, c.ImGuiCond_Always);
-    c.ImGui_SetNextWindowSize(.{ .x = display.x, .y = height }, c.ImGuiCond_Always);
-    if (c.ImGui_Begin("Telemetry graphs", null, c.ImGuiWindowFlags_NoMove | c.ImGuiWindowFlags_NoResize | c.ImGuiWindowFlags_NoCollapse)) {
-        if (telemetry.vibration) |stream| {
-            const cursor = if (player.position) |p| p + telemetry.offset_seconds else null;
-            const seek = self.vibration_plot.draw(f32, stream, plot.scalar, telemetry.revision, telemetry.origin_us, cursor, .{
-                .label = "Accel vibration [m/s^2] - selected IMU | time relative to telemetry origin",
-                .minimum_y_max = 12,
-                .bands = &.{
-                    .{ .upper = 4.905, .color = 0xff283d28 },
-                    .{ .upper = 9.81, .color = 0xff25435b },
-                    .{ .upper = std.math.inf(f32), .color = 0xff29294d },
-                },
-            });
-            if (seek) |t| {
-                // Inverse of telemetry target = video position + offset.
-                const video_time = t - telemetry.offset_seconds;
-                if (player.loaded and player.seekable and player.duration != null and video_time >= 0 and video_time <= player.duration.?) player.seekAbsolute(video_time);
-            }
-        } else {
-            c.ImGui_TextUnformatted("Vibration unavailable: import vehicle_imu_status with float accel_vibration_metric.");
-            c.ImGui_TextUnformatted("Instance 0 is selected by default; choose another IMU in the ULog stream selection.");
+    const height = display.y * 0.45;
+    c.ImGui_SetNextWindowPos(.{ .x = 0, .y = display.y - height }, c.ImGuiCond_Appearing);
+    c.ImGui_SetNextWindowSize(.{ .x = display.x, .y = height }, c.ImGuiCond_Appearing);
+    if (c.ImGui_Begin("Telemetry graphs", null, c.ImGuiWindowFlags_NoCollapse)) {
+        const source = &self.telemetry.log_source;
+        const cursor = if (player.position) |p| p + telemetry.offset_seconds else null;
+        if (self.graphs.render(&source.graphs, telemetry.allocator, source.graph_revision, telemetry.origin_us, cursor)) |t| {
+            const video_time = t - telemetry.offset_seconds;
+            if (player.loaded and player.seekable and player.duration != null and video_time >= 0 and video_time <= player.duration.?) player.seekAbsolute(video_time);
         }
     }
     c.ImGui_End();

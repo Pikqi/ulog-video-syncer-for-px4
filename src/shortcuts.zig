@@ -2,26 +2,33 @@ const std = @import("std");
 const c = @import("c.zig").bindings;
 const Player = @import("player.zig");
 const Shortcuts = @This();
+const Ui = @import("ui.zig");
 
-const Handler = *const fn (*Player) void;
+const HandlerFn = *const fn (*anyopaque) void;
+const Handler = struct {
+    fun: HandlerFn,
+    target: BindingTarget,
+};
 const Binding = struct {
     key: c_int,
     modifiers: c_int = 0,
     repeat: bool = false,
     handler: Handler,
 };
+const BindingTarget = enum { PLAYER, UI };
 
 // Add keyboard shortcuts here. Modifiers must match exactly (lock keys ignored).
 const bindings = [_]Binding{
-    .{ .key = c.GLFW_KEY_SPACE, .handler = Player.togglePause },
-    .{ .key = c.GLFW_KEY_LEFT, .repeat = true, .handler = seekBackward },
-    .{ .key = c.GLFW_KEY_RIGHT, .repeat = true, .handler = seekForward },
-    .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = seekBackwardFast },
-    .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = seekForwardFast },
-    .{ .key = c.GLFW_KEY_HOME, .handler = seekStart },
-    .{ .key = c.GLFW_KEY_MINUS, .handler = Player.decreaseSpeed },
-    .{ .key = c.GLFW_KEY_EQUAL, .handler = Player.increaseSpeed },
-    .{ .key = c.GLFW_KEY_EQUAL, .modifiers = c.GLFW_MOD_SHIFT, .handler = Player.increaseSpeed },
+    .{ .key = c.GLFW_KEY_SPACE, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.togglePause) } },
+    .{ .key = c.GLFW_KEY_LEFT, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekBackward) } },
+    .{ .key = c.GLFW_KEY_RIGHT, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekForward) } },
+    .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekBackwardFast) } },
+    .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekForwardFast) } },
+    .{ .key = c.GLFW_KEY_HOME, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekStart) } },
+    .{ .key = c.GLFW_KEY_MINUS, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.decreaseSpeed) } },
+    .{ .key = c.GLFW_KEY_EQUAL, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.increaseSpeed) } },
+    .{ .key = c.GLFW_KEY_EQUAL, .modifiers = c.GLFW_MOD_SHIFT, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.increaseSpeed) } },
+    .{ .key = c.GLFW_KEY_G, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.toggleGraphs) } },
 };
 
 pending: [64]Handler = undefined,
@@ -60,10 +67,15 @@ fn keyCallback(window: ?*c.GLFWwindow, key: c_int, _: c_int, action: c_int, modi
     self.pending_count += 1;
 }
 
-pub fn dispatch(self: *Shortcuts, player: *Player, capture_keyboard: bool, text_input: bool) void {
+pub fn dispatch(self: *Shortcuts, player: *Player, ui: *Ui, capture_keyboard: bool, text_input: bool) void {
     defer self.pending_count = 0;
     if (capture_keyboard or text_input) return;
-    for (self.pending[0..self.pending_count]) |handler| handler(player);
+    for (self.pending[0..self.pending_count]) |handler| {
+        handler.fun(switch (handler.target) {
+            .PLAYER => player,
+            .UI => ui,
+        });
+    }
 }
 
 fn seekBackward(player: *Player) void {
@@ -86,22 +98,29 @@ fn seekStart(player: *Player) void {
     player.seekAbsolute(0);
 }
 
+fn expectHandler(actual: ?Handler, target: BindingTarget, expected: anytype) !void {
+    const handler = actual orelse return error.TestExpectedHandler;
+    try std.testing.expectEqual(target, handler.target);
+    try std.testing.expect(handler.fun == @as(HandlerFn, @ptrCast(expected)));
+}
+
 test "shortcut matching respects actions and modifiers" {
-    try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, 0).? == Player.togglePause);
+    try expectHandler(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, 0), .PLAYER, &Player.togglePause);
     try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_REPEAT, 0) == null);
     try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_RELEASE, 0) == null);
-    try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, 0).? == seekBackward);
-    try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_REPEAT, 0).? == seekForward);
-    try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_REPEAT, c.GLFW_MOD_SHIFT).? == seekBackwardFast);
-    try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT).? == seekForwardFast);
-    try std.testing.expect(match(c.GLFW_KEY_HOME, c.GLFW_PRESS, 0).? == seekStart);
+    try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, 0), .PLAYER, &seekBackward);
+    try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_REPEAT, 0), .PLAYER, &seekForward);
+    try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_REPEAT, c.GLFW_MOD_SHIFT), .PLAYER, &seekBackwardFast);
+    try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT), .PLAYER, &seekForwardFast);
+    try expectHandler(match(c.GLFW_KEY_HOME, c.GLFW_PRESS, 0), .PLAYER, &seekStart);
     try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, c.GLFW_MOD_CONTROL) == null);
     try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT | c.GLFW_MOD_ALT) == null);
-    try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, c.GLFW_MOD_CAPS_LOCK).? == Player.togglePause);
+    try expectHandler(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, c.GLFW_MOD_CAPS_LOCK), .PLAYER, &Player.togglePause);
     try std.testing.expect(match(c.GLFW_KEY_A, c.GLFW_PRESS, 0) == null);
-    try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_PRESS, 0).? == Player.decreaseSpeed);
-    try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, 0).? == Player.increaseSpeed);
-    try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, c.GLFW_MOD_SHIFT).? == Player.increaseSpeed);
+    try expectHandler(match(c.GLFW_KEY_MINUS, c.GLFW_PRESS, 0), .PLAYER, &Player.decreaseSpeed);
+    try expectHandler(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, 0), .PLAYER, &Player.increaseSpeed);
+    try expectHandler(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, c.GLFW_MOD_SHIFT), .PLAYER, &Player.increaseSpeed);
+    try expectHandler(match(c.GLFW_KEY_G, c.GLFW_PRESS, 0), .UI, &Ui.toggleGraphs);
     try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_REPEAT, 0) == null);
     try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_REPEAT, 0) == null);
     try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_RELEASE, 0) == null);
@@ -112,12 +131,13 @@ test "captured shortcut events are discarded" {
     var shortcuts: Shortcuts = .{};
     // Capture must not touch the player, which has no initialized mpv handle.
     var player: Player = undefined;
-    shortcuts.pending[0] = Player.togglePause;
+    var ui: Ui = undefined;
+    shortcuts.pending[0] = .{ .target = .PLAYER, .fun = @ptrCast(&Player.togglePause) };
     shortcuts.pending_count = 1;
-    shortcuts.dispatch(&player, true, false);
+    shortcuts.dispatch(&player, &ui, true, false);
     try std.testing.expectEqual(@as(usize, 0), shortcuts.pending_count);
     shortcuts.pending_count = 1;
-    shortcuts.dispatch(&player, false, true);
+    shortcuts.dispatch(&player, &ui, false, true);
     try std.testing.expectEqual(@as(usize, 0), shortcuts.pending_count);
 }
 
@@ -132,12 +152,13 @@ test "uncaptured shortcut events dispatch once in order" {
     };
     var shortcuts: Shortcuts = .{};
     var player: Player = undefined;
-    shortcuts.pending[0] = Actions.pause;
-    shortcuts.pending[1] = Actions.toggle;
+    var ui: Ui = undefined;
+    shortcuts.pending[0] = .{ .target = .PLAYER, .fun = @ptrCast(&Actions.pause) };
+    shortcuts.pending[1] = .{ .target = .PLAYER, .fun = @ptrCast(&Actions.toggle) };
     shortcuts.pending_count = 2;
-    shortcuts.dispatch(&player, false, false);
+    shortcuts.dispatch(&player, &ui, false, false);
     try std.testing.expect(!player.paused);
     try std.testing.expectEqual(@as(usize, 0), shortcuts.pending_count);
-    shortcuts.dispatch(&player, false, false);
+    shortcuts.dispatch(&player, &ui, false, false);
     try std.testing.expect(!player.paused);
 }

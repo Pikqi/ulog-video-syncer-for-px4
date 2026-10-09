@@ -1,6 +1,7 @@
 //! Headless, format-independent time-series geometry. Reduce to pixel columns
 //! using min/max envelopes, not every Nth sample (which can hide vibration peaks).
 const std = @import("std");
+const lookup = @import("lookup.zig");
 const types = @import("types.zig");
 
 pub const Range = struct {
@@ -63,6 +64,16 @@ pub fn scalar(v: f32) f32 {
     return v;
 }
 
+/// Return the real held sample value at a telemetry time, never a value from
+/// the reduced pixel geometry used for drawing.
+pub fn hoverValue(samples: []const types.Sample(f32), origin_us: u64, time_seconds: f64, max_age_us: u64) ?f32 {
+    const target = lookup.targetTime(origin_us, time_seconds, 0) orelse return null;
+    return switch (lookup.at(f32, samples, target, max_age_us)) {
+        .available => |value| if (std.math.isFinite(value)) value else null,
+        .unavailable => null,
+    };
+}
+
 test "pixel reduction preserves peaks and invalid gaps" {
     const samples = [_]types.Sample(f32){
         .{ .timestamp_us = 1000000, .value = 1, .valid = true },
@@ -83,4 +94,16 @@ test "graph and video seek use inverse offset mapping" {
     const offset: f64 = 3;
     try std.testing.expectApproxEqAbs(video_position, range.time(range.fraction(video_position + offset)) - offset, 1e-9);
     try std.testing.expectEqual(@as(f64, -1), seconds(1000000, 2000000));
+}
+
+test "hover value uses exact held sample and rejects unavailable data" {
+    const samples = [_]types.Sample(f32){
+        .{ .timestamp_us = 1_000_000, .value = 1.25, .valid = true },
+        .{ .timestamp_us = 1_100_000, .value = 2.5, .valid = true },
+        .{ .timestamp_us = 1_200_000, .value = 9, .valid = false },
+    };
+    try std.testing.expectEqual(@as(?f32, 1.25), hoverValue(&samples, 1_000_000, 0.05, 500_000));
+    try std.testing.expectEqual(@as(?f32, 2.5), hoverValue(&samples, 1_000_000, 0.1, 500_000));
+    try std.testing.expectEqual(@as(?f32, null), hoverValue(&samples, 1_000_000, 0.2, 500_000));
+    try std.testing.expectEqual(@as(?f32, null), hoverValue(&samples, 1_000_000, -0.1, 500_000));
 }
