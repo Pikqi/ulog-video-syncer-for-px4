@@ -24,6 +24,8 @@ const SeekContext = struct {
 };
 
 // Add keyboard shortcuts here. Modifiers must match exactly (lock keys ignored).
+// - and +/= (Shift) scale the whole UI; 0 resets it. Playback speed moved to
+// [ and ] to free the plus/minus keys for scaling.
 const bindings = [_]Binding{
     .{ .key = c.GLFW_KEY_SPACE, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.togglePause) } },
     .{ .key = c.GLFW_KEY_LEFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackward) } },
@@ -31,9 +33,12 @@ const bindings = [_]Binding{
     .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackwardFast) } },
     .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekForwardFast) } },
     .{ .key = c.GLFW_KEY_HOME, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekStart) } },
-    .{ .key = c.GLFW_KEY_MINUS, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.decreaseSpeed) } },
-    .{ .key = c.GLFW_KEY_EQUAL, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.increaseSpeed) } },
-    .{ .key = c.GLFW_KEY_EQUAL, .modifiers = c.GLFW_MOD_SHIFT, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.increaseSpeed) } },
+    .{ .key = c.GLFW_KEY_MINUS, .repeat = true, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleDown) } },
+    .{ .key = c.GLFW_KEY_EQUAL, .repeat = true, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleUp) } },
+    .{ .key = c.GLFW_KEY_EQUAL, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleUp) } },
+    .{ .key = c.GLFW_KEY_0, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.resetScale) } },
+    .{ .key = c.GLFW_KEY_LEFT_BRACKET, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.decreaseSpeed) } },
+    .{ .key = c.GLFW_KEY_RIGHT_BRACKET, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.increaseSpeed) } },
     .{ .key = c.GLFW_KEY_G, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.toggleGraphs) } },
 };
 
@@ -125,14 +130,19 @@ test "shortcut matching respects actions and modifiers" {
     try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT | c.GLFW_MOD_ALT) == null);
     try expectHandler(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, c.GLFW_MOD_CAPS_LOCK), .PLAYER, &Player.togglePause);
     try std.testing.expect(match(c.GLFW_KEY_A, c.GLFW_PRESS, 0) == null);
-    try expectHandler(match(c.GLFW_KEY_MINUS, c.GLFW_PRESS, 0), .PLAYER, &Player.decreaseSpeed);
-    try expectHandler(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, 0), .PLAYER, &Player.increaseSpeed);
-    try expectHandler(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, c.GLFW_MOD_SHIFT), .PLAYER, &Player.increaseSpeed);
+    try expectHandler(match(c.GLFW_KEY_MINUS, c.GLFW_PRESS, 0), .UI, &Ui.scaleDown);
+    try expectHandler(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, 0), .UI, &Ui.scaleUp);
+    try expectHandler(match(c.GLFW_KEY_EQUAL, c.GLFW_PRESS, c.GLFW_MOD_SHIFT), .UI, &Ui.scaleUp);
+    try expectHandler(match(c.GLFW_KEY_0, c.GLFW_PRESS, 0), .UI, &Ui.resetScale);
+    try expectHandler(match(c.GLFW_KEY_LEFT_BRACKET, c.GLFW_PRESS, 0), .PLAYER, &Player.decreaseSpeed);
+    try expectHandler(match(c.GLFW_KEY_RIGHT_BRACKET, c.GLFW_PRESS, 0), .PLAYER, &Player.increaseSpeed);
     try expectHandler(match(c.GLFW_KEY_G, c.GLFW_PRESS, 0), .UI, &Ui.toggleGraphs);
-    try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_REPEAT, 0) == null);
-    try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_REPEAT, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_REPEAT, 0) != null);
+    try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_REPEAT, 0) != null);
     try std.testing.expect(match(c.GLFW_KEY_EQUAL, c.GLFW_RELEASE, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_0, c.GLFW_REPEAT, 0) == null);
     try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_PRESS, c.GLFW_MOD_CONTROL) == null);
+    try std.testing.expect(match(c.GLFW_KEY_MINUS, c.GLFW_PRESS, c.GLFW_MOD_SHIFT) == null);
 }
 
 test "captured shortcut events are discarded" {
@@ -169,6 +179,22 @@ test "uncaptured shortcut events dispatch once in order" {
     try std.testing.expectEqual(@as(usize, 0), shortcuts.pending_count);
     shortcuts.dispatch(&player, &ui, false, false);
     try std.testing.expect(!player.paused);
+}
+
+test "scale shortcuts dispatch to the ui" {
+    var shortcuts: Shortcuts = .{};
+    var player: Player = .{ .handle = undefined, .renderer = undefined };
+    var ui: Ui = .{};
+    shortcuts.pending[0] = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleUp) };
+    shortcuts.pending[1] = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleDown) };
+    shortcuts.pending[2] = .{ .target = .UI, .fun = @ptrCast(&Ui.resetScale) };
+    shortcuts.pending_count = 3;
+    shortcuts.dispatch(&player, &ui, false, false);
+    try std.testing.expectEqual(@as(f32, 1), ui.ui_scale);
+    shortcuts.pending[0] = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleUp) };
+    shortcuts.pending_count = 1;
+    shortcuts.dispatch(&player, &ui, false, false);
+    try std.testing.expectEqual(@as(f32, 1.25), ui.ui_scale);
 }
 
 test "seek shortcuts move the review cursor without a loaded video" {

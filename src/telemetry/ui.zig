@@ -13,6 +13,8 @@ log_path: [4096:0]u8 = @splat(0),
 topic_filter: [128:0]u8 = @splat(0),
 has_data: bool = false,
 log_source: LogSource = .{},
+/// Last drawn overlay size, used to resize the window on UI scale changes.
+overlay_size: c.ImVec2 = .{ .x = 0, .y = 0 },
 
 pub fn deinit(self: *Ui, allocator: std.mem.Allocator) void {
     self.log_source.deinit(allocator);
@@ -101,10 +103,15 @@ pub fn drawControls(self: *Ui, session: *Session, io: std.Io) void {
     c.ImGui_TextUnformatted(std.mem.sliceTo(&session.message, 0));
 }
 
-pub fn drawOverlay(session: *const Session, snapshot: types.Snapshot) void {
-    c.ImGui_SetNextWindowPos(.{ .x = 570, .y = 24 }, c.ImGuiCond_FirstUseEver);
-    c.ImGui_SetNextWindowSize(.{ .x = 420, .y = 640 }, c.ImGuiCond_FirstUseEver);
+pub fn drawOverlay(self: *Ui, session: *const Session, snapshot: types.Snapshot, scale_ratio: f32) void {
+    const scale = c.ImGui_GetStyle().*.FontScaleMain;
+    if (scale_ratio != 1) {
+        c.ImGui_SetNextWindowSize(.{ .x = self.overlay_size.x * scale_ratio, .y = self.overlay_size.y * scale_ratio }, c.ImGuiCond_Always);
+    }
+    c.ImGui_SetNextWindowPos(.{ .x = 570 * scale, .y = 24 * scale }, c.ImGuiCond_FirstUseEver);
+    c.ImGui_SetNextWindowSize(.{ .x = 420 * scale, .y = 640 * scale }, c.ImGuiCond_FirstUseEver);
     if (c.ImGui_Begin("Telemetry overlay", null, 0)) {
+        self.overlay_size = c.ImGui_GetWindowSize();
         switch (snapshot.sticks) {
             .available => |sticks| {
                 c.ImGui_TextUnformatted("Mode 2: yaw/throttle       roll/pitch");

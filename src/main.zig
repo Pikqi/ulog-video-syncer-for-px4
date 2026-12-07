@@ -85,6 +85,8 @@ pub fn main(init: std.process.Init) !void {
     }
     var ui: Ui = .{};
     defer ui.telemetry.deinit(init.gpa);
+    // Capture the pristine style (after startup setup) for UI scaling.
+    ui.initStyle();
     var telemetry: TelemetrySession = .{ .allocator = init.gpa };
     defer telemetry.deinit();
     if (startup_log orelse folder.logs.current()) |path| {
@@ -126,6 +128,9 @@ pub fn main(init: std.process.Init) !void {
             continue;
         }
 
+        // Apply the UI scale before NewFrame so fonts and style metrics are
+        // consistent for the whole frame.
+        ui.applyScale();
         c.cImGui_ImplOpenGL3_NewFrame();
         c.cImGui_ImplGlfw_NewFrame();
         c.ImGui_NewFrame();

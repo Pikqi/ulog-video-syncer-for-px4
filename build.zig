@@ -44,12 +44,17 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Test playback, arguments, telemetry and shortcuts");
     for ([_][]const u8{ "src/args.zig", "src/playback.zig", "src/telemetry_tests.zig", "src/shortcuts.zig", "src/folder.zig" }) |source| {
+        const is_shortcuts = std.mem.eql(u8, source, "src/shortcuts.zig");
+        // The shortcuts root @cImports GLFW and ImGui headers, which need libc.
+        // The executable gets it transitively from the C++ cimgui artifact;
+        // this test module must link it explicitly (required in the nix shell).
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(source),
             .target = target,
             .optimize = optimize,
+            .link_libc = is_shortcuts,
         }) });
-        if (std.mem.eql(u8, source, "src/shortcuts.zig")) {
+        if (is_shortcuts) {
             tests.root_module.addIncludePath(b.path("src"));
             tests.root_module.addIncludePath(imgui_dep.path("dcimgui/master"));
             tests.root_module.linkSystemLibrary("glfw3", .{ .use_pkg_config = .force });

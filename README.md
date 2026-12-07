@@ -132,7 +132,8 @@ that import fails — and is never handed to the video player; an explicit
 
 A video is optional. Opened without one — `--ulog`, a positional `.ulg`, or a
 (log-only) folder — the application is a telemetry browser: once telemetry is
-imported, a **Telemetry position** scrubber appears in place of video seeking.
+imported, the video transport controls are hidden and a **Telemetry position**
+scrubber appears in place of video seeking.
 It spans the combined loaded telemetry range, the overlay, flight-path marker
 and graph cursor follow it live, and Left/Right (5 s), Shift+Left/Right (30 s),
 Home, the −5 s/+5 s buttons, and click/drag on any graph move it. The offset
@@ -145,6 +146,21 @@ nonnegative seconds; requires a video). It does not change the telemetry offset
 or establish synchronization. ULog telemetry is inspected and imported before
 the first UI frame; loaded stream sample counts are shown in the controls.
 Expand **ULog catalog and stream selection** to inspect or change the selection.
+
+### Keyboard shortcuts and UI scale
+
+Space toggles playback; Left/Right seek 5 s; Shift+Left/Right seek 30 s; Home
+seeks to the start; G toggles the graphs panel. Without a loaded video the seek
+keys move the telemetry review position instead. Shortcuts are skipped while
+typing in a text field or while UI keyboard navigation holds focus; click the
+video or empty background first.
+
+`-` and `+`/`=` shrink and grow the **whole UI** in 0.25x steps within
+0.5x..3.0x; `0` resets to 1.00x. Fonts, style metrics, floating window sizes
+and graph geometry all rescale together, and the row beside **Show graphs**
+shows the current scale with matching buttons. Playback speed control moved
+from `-`/`=` to `[` and `]` to free the plus/minus keys for scaling; the
+**Playback speed** combo box is unchanged.
 
 ## Native ULog telemetry
 
@@ -308,10 +324,14 @@ after 15 seconds; it checks lifecycle, not pixels or interactions.
 - Seeking while paused changes the frame without resuming playback.
 - Dragging the slider previews a position; releasing commits an exact seek.
 - Space toggles playback; Left/Right seek 5 s; Shift+Left/Right seek 30 s;
-  Home seeks to the beginning. Without a loaded video, the seek keys move the
-  telemetry review position instead. Click the video background to release UI
-  keyboard focus first. Shortcuts do not steal input from text entry or UI
-  navigation.
+  Home seeks to the beginning; `[` and `]` change playback speed; `-` and
+  `+`/`=` scale the whole UI and `0` resets it; G toggles the graphs panel.
+  Without a loaded video, the seek keys move the telemetry review position
+  instead, and the disabled video controls are replaced by the telemetry
+  scrubber. Click the video background to release UI keyboard focus first.
+  Shortcuts do not steal input from text entry or UI navigation.
+- Press `+`/`-`: fonts, style metrics, window sizes and graph geometry all
+  rescale together in 0.25x steps (0.5x..3.0x); `0` restores 1.00x.
 - EOF retains the final frame; **Play** at EOF restarts playback.
 - Invalid media shows an error; a valid file can be opened afterward.
 - Import a ULog; verify the selected indicators display data where available.

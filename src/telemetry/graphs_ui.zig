@@ -31,7 +31,7 @@ pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, 
         }
         c.ImGui_SameLine();
         if (c.ImGui_Button("Clear selection")) self.selected = @splat(false);
-        if (c.ImGui_BeginChild("Graph checkboxes", .{ .x = 0, .y = 145 }, 0, 0)) {
+        if (c.ImGui_BeginChild("Graph checkboxes", .{ .x = 0, .y = 145 * fontScale() }, 0, 0)) {
             for (graphs.groups, 0..) |group, i| {
                 const title = graphs.title(group);
                 if (std.mem.indexOf(u8, title, std.mem.sliceTo(&self.filter, 0)) == null) continue;
@@ -47,7 +47,7 @@ pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, 
         c.ImGui_EndChild();
     }
     const available = c.ImGui_GetContentRegionAvail();
-    const columns = @min(@as(usize, 2048), @max(@as(usize, 1), @as(usize, @intFromFloat(@max(1, available.x - 95)))));
+    const columns = @min(@as(usize, 2048), @max(@as(usize, 1), @as(usize, @intFromFloat(@max(1, available.x - 95 * fontScale())))));
     if (self.revision != revision or self.width != columns or self.origin_us != origin) {
         // Lazy: only selected graphs allocate geometry. Clear stale caches on
         // resize; the graph source transaction owns their lifetime.
@@ -71,7 +71,7 @@ pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, 
             if (!self.selected[i] or set.count(group) == 0) continue;
             drawn = true;
             c.ImGui_PushIDInt(@intCast(i));
-            if (self.drawGroup(set, a, group, origin, range, cursor, seek_video)) |t| seek = t;
+            if (self.drawGroup(set, a, group, origin, range, cursor, seek_video, fontScale())) |t| seek = t;
             c.ImGui_PopID();
         }
         if (!drawn) c.ImGui_TextUnformatted("No available graphs selected. Use Choose graphs to select plots.");
@@ -81,7 +81,7 @@ pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, 
     return seek;
 }
 
-fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Group, origin: u64, range: plot.Range, cursor: ?f64, seek_video: bool) ?f64 {
+fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Group, origin: u64, range: plot.Range, cursor: ?f64, seek_video: bool, scale: f32) ?f64 {
     c.ImGui_Separator();
     c.ImGui_TextUnformatted(graphs.title(group));
     var color_index: usize = 0;
@@ -108,9 +108,9 @@ fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Gr
     ymax += span * 0.05;
     if (ymin < 0) ymin -= span * 0.05;
     const p = c.ImGui_GetCursorScreenPos();
-    const width = @max(1, c.ImGui_GetContentRegionAvail().x - 76);
-    const height: f32 = 175;
-    const left: c.ImVec2 = .{ .x = p.x + 62, .y = p.y };
+    const width = @max(1, c.ImGui_GetContentRegionAvail().x - 76 * scale);
+    const height: f32 = 175 * scale;
+    const left: c.ImVec2 = .{ .x = p.x + 62 * scale, .y = p.y };
     const right: c.ImVec2 = .{ .x = left.x + width, .y = p.y + height };
     const draw = c.ImGui_GetWindowDrawList();
     c.ImDrawList_AddRectFilled(draw, left, right, 0xff20252a);
@@ -126,8 +126,8 @@ fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Gr
         const f: f32 = @as(f32, @floatFromInt(i)) / 4;
         const y = right.y - height * f;
         c.ImDrawList_AddLine(draw, .{ .x = left.x, .y = y }, .{ .x = right.x, .y = y }, 0xff555555);
-        c.ImDrawList_AddText(draw, .{ .x = p.x, .y = y - 7 }, 0xffdddddd, std.fmt.bufPrintZ(&buffer, "{d:.2}", .{ymin + (ymax - ymin) * f}) catch unreachable);
-        c.ImDrawList_AddText(draw, .{ .x = @min(left.x + width * f, right.x - 65), .y = right.y + 6 }, 0xffdddddd, std.fmt.bufPrintZ(&buffer, "{d:.1}s", .{range.time(f)}) catch unreachable);
+        c.ImDrawList_AddText(draw, .{ .x = p.x, .y = y - 7 * scale }, 0xffdddddd, std.fmt.bufPrintZ(&buffer, "{d:.2}", .{ymin + (ymax - ymin) * f}) catch unreachable);
+        c.ImDrawList_AddText(draw, .{ .x = @min(left.x + width * f, right.x - 65 * scale), .y = right.y + 6 }, 0xffdddddd, std.fmt.bufPrintZ(&buffer, "{d:.1}s", .{range.time(f)}) catch unreachable);
     }
     c.ImDrawList_PushClipRect(draw, left, right, true);
     color_index = 0;
@@ -150,7 +150,7 @@ fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Gr
                 } else c.ImDrawList_AddLine(draw, old, point, color);
             }
             c.ImDrawList_AddLine(draw, .{ .x = x, .y = yPixel(col.min, ymin, ymax, right.y, height) }, .{ .x = x, .y = yPixel(col.max, ymin, ymax, right.y, height) }, color);
-            if (col.min == col.max) c.ImDrawList_AddCircleFilled(draw, point, 1, color, 4);
+            if (col.min == col.max) c.ImDrawList_AddCircleFilled(draw, point, scale, color, 4);
             previous = .{ .x = x, .y = yPixel(col.last, ymin, ymax, right.y, height) };
         }
     }
@@ -181,9 +181,15 @@ fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Gr
         c.ImGui_EndTooltip();
     }
     const seek = if (c.ImGui_IsItemActive() and c.ImGui_IsMouseDown(0)) time else null;
-    c.ImGui_SetCursorScreenPos(.{ .x = p.x, .y = right.y + 30 });
+    c.ImGui_SetCursorScreenPos(.{ .x = p.x, .y = right.y + 30 * scale });
     c.ImGui_Dummy(.{ .x = 0, .y = 0 });
     return seek;
+}
+
+/// Whole-UI scale as applied to fonts; graph geometry follows it so plots and
+/// labels stay proportioned at any zoom level.
+fn fontScale() f32 {
+    return c.ImGui_GetStyle().*.FontScaleMain;
 }
 
 fn yPixel(value: f32, min: f32, max: f32, bottom: f32, height: f32) f32 {

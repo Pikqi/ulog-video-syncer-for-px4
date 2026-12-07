@@ -21,6 +21,20 @@ show_graphs: bool = true,
 review_position: f64 = 0,
 review_duration: f64 = 0,
 review_revision: u64 = 0,
+/// Whole-UI scale: fonts, style metrics and floating window sizes. Steps of
+/// scale_step within scale_min..scale_max; 1 means the ImGui default.
+ui_scale: f32 = 1,
+applied_scale: f32 = 0,
+/// One-shot size ratio for the floating windows, set when the scale changes.
+window_scale_ratio: f32 = 1,
+main_window_size: c.ImVec2 = .{ .x = 0, .y = 0 },
+/// Pristine style snapshot; ScaleAllSizes is relative and lossy, so every
+/// scale change rebuilds the live style from this copy.
+default_style: c.ImGuiStyle = undefined,
+
+pub const scale_min: f32 = 0.5;
+pub const scale_max: f32 = 3.0;
+pub const scale_step: f32 = 0.25;
 
 pub fn setPath(self: *Ui, path: []const u8) void {
     const len = @min(path.len, self.path.len - 1);
@@ -29,6 +43,48 @@ pub fn setPath(self: *Ui, path: []const u8) void {
 }
 pub fn toggleGraphs(self: *Ui) void {
     self.show_graphs = !self.show_graphs;
+}
+
+pub fn scaleUp(self: *Ui) void {
+    self.setScale(self.ui_scale + scale_step);
+}
+
+pub fn scaleDown(self: *Ui) void {
+    self.setScale(self.ui_scale - scale_step);
+}
+
+pub fn resetScale(self: *Ui) void {
+    self.setScale(1);
+}
+
+fn setScale(self: *Ui, scale: f32) void {
+    if (!std.math.isFinite(scale)) return;
+    self.ui_scale = std.math.clamp(scale, scale_min, scale_max);
+}
+
+/// Captures the startup style as the pristine base for scaling, after any
+/// one-time style setup. Call once after ImGui style initialization.
+pub fn initStyle(self: *Ui) void {
+    const style = c.ImGui_GetStyle();
+    style.*.WindowRounding = 4;
+    style.*.ChildRounding = 3;
+    style.*.FrameRounding = 3;
+    style.*.GrabRounding = 2;
+    style.*.PopupRounding = 3;
+    self.default_style = style.*;
+}
+
+/// Applies ui_scale before each NewFrame: fonts through FontScaleMain, style
+/// metrics from the pristine copy through ScaleAllSizes. A mid-session change
+/// also flags the floating windows to grow or shrink by the change ratio.
+pub fn applyScale(self: *Ui) void {
+    if (self.applied_scale == self.ui_scale) return;
+    if (self.applied_scale != 0) self.window_scale_ratio = self.ui_scale / self.applied_scale;
+    const style = c.ImGui_GetStyle();
+    style.* = self.default_style;
+    c.ImGuiStyle_ScaleAllSizes(style, self.ui_scale);
+    style.*.FontScaleMain = self.ui_scale;
+    self.applied_scale = self.ui_scale;
 }
 
 /// Keeps the review timeline in sync with the active telemetry. Source changes
@@ -67,9 +123,18 @@ pub fn nudgeReview(self: *Ui, delta: f64) void {
 pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle: std.Io, folder: *Folder) bool {
     var quit = false;
     self.refreshReview(telemetry);
-    c.ImGui_SetNextWindowPos(.{ .x = 24, .y = 24 }, c.ImGuiCond_FirstUseEver);
-    c.ImGui_SetNextWindowSize(.{ .x = 520, .y = 590 }, c.ImGuiCond_FirstUseEver);
+    const scale = self.ui_scale;
+    const display = c.ImGui_GetIO().*.DisplaySize;
+    // Default layout: the controls and overlay windows start above the pinned
+    // graphs panel, which occupies the bottom 45% of the window.
+    const controls_height = @max(240 * scale, display.y * 0.55 - 48);
+    if (self.window_scale_ratio != 1) {
+        c.ImGui_SetNextWindowSize(.{ .x = self.main_window_size.x * self.window_scale_ratio, .y = self.main_window_size.y * self.window_scale_ratio }, c.ImGuiCond_Always);
+    }
+    c.ImGui_SetNextWindowPos(.{ .x = 24 * scale, .y = 24 * scale }, c.ImGuiCond_FirstUseEver);
+    c.ImGui_SetNextWindowSize(.{ .x = 520 * scale, .y = @min(590 * scale, controls_height) }, c.ImGuiCond_FirstUseEver);
     if (c.ImGui_Begin("Ulog Syncer", null, 0)) {
+        self.main_window_size = c.ImGui_GetWindowSize();
         if (folder.path) |path| {
             c.ImGui_TextUnformatted(path);
             if (drawFileArrows("Videos", "##videos", &folder.videos, player.loading)) |video| {
@@ -90,63 +155,89 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
         if (c.ImGui_Button("Open")) player.load(std.mem.sliceTo(&self.path, 0));
         c.ImGui_EndDisabled();
         c.ImGui_Separator();
-        c.ImGui_BeginDisabled(!player.loaded);
-        if (c.ImGui_Button(if (player.paused or player.eof) "Play" else "Pause")) player.togglePause();
-        c.ImGui_EndDisabled();
-        c.ImGui_BeginDisabled(!player.loaded or !player.seekable or player.position == null);
-        c.ImGui_SameLine();
-        if (c.ImGui_Button("-5 s")) player.seekRelative(-5);
-        c.ImGui_SameLine();
-        if (c.ImGui_Button("+5 s")) player.seekRelative(5);
-        c.ImGui_EndDisabled();
-
-        var speed_buffer: [32]u8 = undefined;
-        const speed_label = std.fmt.bufPrintZ(&speed_buffer, "{d:.2}x", .{player.speed}) catch unreachable;
-        if (c.ImGui_BeginCombo("Playback speed", speed_label, 0)) {
-            for (playback.speed_steps) |speed| {
-                var label_buffer: [32]u8 = undefined;
-                const label = std.fmt.bufPrintZ(&label_buffer, "{d:.2}x", .{speed}) catch unreachable;
-                if (c.ImGui_SelectableEx(label, player.speed == speed, 0, .{ .x = 0, .y = 0 })) player.setSpeed(speed);
-            }
-            c.ImGui_EndCombo();
+        if (player.loaded) {
+            self.drawVideoControls(player);
+        } else {
+            // Without a video the transport controls are replaced by the
+            // telemetry review controls instead of staying disabled.
+            self.dragging = false;
+            c.ImGui_TextUnformatted(if (player.loading) "Loading video..." else "No video loaded: browsing telemetry only");
+            if (player.errorMessage().len > 0) c.ImGui_TextUnformatted(player.errorMessage());
+            self.drawReviewControls();
         }
-
-        const can_seek = player.loaded and player.seekable and player.duration != null and player.duration.? > 0;
-        c.ImGui_BeginDisabled(!can_seek);
-        if (!self.dragging) self.seek_preview = @floatCast(player.position orelse 0);
-        _ = c.ImGui_SliderFloat("Position", &self.seek_preview, 0, @floatCast(player.duration orelse 0));
-        if (c.ImGui_IsItemDeactivatedAfterEdit() and can_seek) player.seekAbsolute(self.seek_preview);
-        self.dragging = c.ImGui_IsItemActive();
-        c.ImGui_EndDisabled();
-        var buffer: [128]u8 = undefined;
-        const time = if (player.position != null and player.duration != null)
-            std.fmt.bufPrintZ(&buffer, "{d:.2} / {d:.2} s", .{ player.position.?, player.duration.? }) catch unreachable
-        else
-            "Time unavailable";
-        c.ImGui_TextUnformatted(time);
-        c.ImGui_TextUnformatted(if (player.loading) "Loading..." else if (!player.loaded) "No video" else if (player.eof) "End of video" else if (player.seeking) "Seeking..." else if (player.paused) "Paused" else "Playing");
-        if (player.errorMessage().len > 0) c.ImGui_TextUnformatted(player.errorMessage());
-        if (!player.loaded) self.drawReviewControls();
         self.telemetry.drawControls(telemetry, io_handle);
         _ = c.ImGui_Checkbox("Show graphs", &self.show_graphs);
+        c.ImGui_SameLine();
+        self.drawScaleControls();
         c.ImGui_Separator();
         quit = c.ImGui_Button("Quit");
     }
     c.ImGui_End();
     const position = self.activePosition(player);
-    TelemetryUi.drawOverlay(telemetry, telemetry.snapshot(position));
+    self.telemetry.drawOverlay(telemetry, telemetry.snapshot(position), self.window_scale_ratio);
+    self.window_scale_ratio = 1;
     if (self.show_graphs) self.drawGraphs(player, telemetry, position);
     return quit;
 }
 
+fn drawVideoControls(self: *Ui, player: *Player) void {
+    if (c.ImGui_Button(if (player.paused or player.eof) "Play" else "Pause")) player.togglePause();
+    c.ImGui_BeginDisabled(!player.seekable or player.position == null);
+    c.ImGui_SameLine();
+    if (c.ImGui_Button("-5 s")) player.seekRelative(-5);
+    c.ImGui_SameLine();
+    if (c.ImGui_Button("+5 s")) player.seekRelative(5);
+    c.ImGui_EndDisabled();
+
+    var speed_buffer: [32]u8 = undefined;
+    const speed_label = std.fmt.bufPrintZ(&speed_buffer, "{d:.2}x", .{player.speed}) catch unreachable;
+    if (c.ImGui_BeginCombo("Playback speed", speed_label, 0)) {
+        for (playback.speed_steps) |speed| {
+            var label_buffer: [32]u8 = undefined;
+            const label = std.fmt.bufPrintZ(&label_buffer, "{d:.2}x", .{speed}) catch unreachable;
+            if (c.ImGui_SelectableEx(label, player.speed == speed, 0, .{ .x = 0, .y = 0 })) player.setSpeed(speed);
+        }
+        c.ImGui_EndCombo();
+    }
+
+    const can_seek = player.seekable and player.duration != null and player.duration.? > 0;
+    c.ImGui_BeginDisabled(!can_seek);
+    if (!self.dragging) self.seek_preview = @floatCast(player.position orelse 0);
+    _ = c.ImGui_SliderFloat("Position", &self.seek_preview, 0, @floatCast(player.duration orelse 0));
+    if (c.ImGui_IsItemDeactivatedAfterEdit() and can_seek) player.seekAbsolute(self.seek_preview);
+    self.dragging = c.ImGui_IsItemActive();
+    c.ImGui_EndDisabled();
+    var buffer: [128]u8 = undefined;
+    const time = if (player.position != null and player.duration != null)
+        std.fmt.bufPrintZ(&buffer, "{d:.2} / {d:.2} s", .{ player.position.?, player.duration.? }) catch unreachable
+    else
+        "Time unavailable";
+    c.ImGui_TextUnformatted(time);
+    c.ImGui_TextUnformatted(if (player.eof) "End of video" else if (player.seeking) "Seeking..." else if (player.paused) "Paused" else "Playing");
+    if (player.errorMessage().len > 0) c.ImGui_TextUnformatted(player.errorMessage());
+}
+
+fn drawScaleControls(self: *Ui) void {
+    c.ImGui_PushID("scale");
+    defer c.ImGui_PopID();
+    var buffer: [48]u8 = undefined;
+    c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "UI scale {d:.2}x", .{self.ui_scale}) catch unreachable);
+    c.ImGui_SameLine();
+    if (c.ImGui_Button("-")) self.scaleDown();
+    c.ImGui_SameLine();
+    if (c.ImGui_Button("+")) self.scaleUp();
+    c.ImGui_SameLine();
+    if (c.ImGui_Button("Reset")) self.resetScale();
+    c.ImGui_TextDisabled("Keys: - and +/= scale the UI, 0 resets the scale, [ and ] change playback speed");
+}
+
 fn drawReviewControls(self: *Ui) void {
     if (self.review_duration <= 0) return;
-    // Scope IDs: the -5 s/+5 s labels would otherwise collide with the
-    // disabled video seek buttons in the same window.
+    // Scope IDs: the -5 s/+5 s labels would otherwise collide with the video
+    // seek buttons in the same window when a video loads later.
     c.ImGui_PushID("review");
     defer c.ImGui_PopID();
-    c.ImGui_Separator();
-    c.ImGui_TextUnformatted("No video loaded: browsing telemetry only");
+    c.ImGui_TextUnformatted("Browsing telemetry without a video");
     var preview: f32 = @floatCast(self.review_position);
     _ = c.ImGui_SliderFloat("Telemetry position", &preview, 0, @floatCast(self.review_duration));
     self.seekReview(preview);
@@ -155,16 +246,18 @@ fn drawReviewControls(self: *Ui) void {
     if (c.ImGui_Button("+5 s")) self.nudgeReview(5);
     c.ImGui_SameLine();
     var buffer: [96]u8 = undefined;
-    c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Telemetry {d:.2} / {d:.2} s", .{ self.review_position, self.review_duration }) catch unreachable);
+    c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "{d:.2} / {d:.2} s", .{ self.review_position, self.review_duration }) catch unreachable);
     c.ImGui_TextUnformatted("Arrow keys and graph click/drag also move this position");
 }
 
 fn drawGraphs(self: *Ui, player: *Player, telemetry: *TelemetrySession, position: ?f64) void {
     const display = c.ImGui_GetIO().*.DisplaySize;
     const height = display.y * 0.45;
-    c.ImGui_SetNextWindowPos(.{ .x = 0, .y = display.y - height }, c.ImGuiCond_Appearing);
-    c.ImGui_SetNextWindowSize(.{ .x = display.x, .y = height }, c.ImGuiCond_Appearing);
-    if (c.ImGui_Begin("Telemetry graphs", null, c.ImGuiWindowFlags_NoCollapse)) {
+    // Pinned to the bottom edge: always full width and following the window
+    // size, not only on first appearance.
+    c.ImGui_SetNextWindowPos(.{ .x = 0, .y = display.y - height }, c.ImGuiCond_Always);
+    c.ImGui_SetNextWindowSize(.{ .x = display.x, .y = height }, c.ImGuiCond_Always);
+    if (c.ImGui_Begin("Telemetry graphs", null, c.ImGuiWindowFlags_NoCollapse | c.ImGuiWindowFlags_NoResize | c.ImGuiWindowFlags_NoMove)) {
         const source = &self.telemetry.log_source;
         const cursor = if (position) |p| p + telemetry.offset_seconds else null;
         if (self.graphs.render(&source.graphs, telemetry.allocator, source.graph_revision, telemetry.origin_us, cursor, player.loaded)) |t| {
@@ -242,6 +335,23 @@ test "review cursor tracks telemetry ranges, clamps and resets on source change"
     ui.refreshReview(&session);
     try std.testing.expectEqual(@as(f64, 0), ui.review_position);
     try std.testing.expectEqual(@as(f64, 5), ui.review_duration);
+}
+
+test "ui scale steps, clamps and resets" {
+    var ui: Ui = .{};
+    try std.testing.expectEqual(@as(f32, 1), ui.ui_scale);
+    ui.scaleUp();
+    try std.testing.expectEqual(@as(f32, 1.25), ui.ui_scale);
+    ui.scaleDown();
+    try std.testing.expectEqual(@as(f32, 1), ui.ui_scale);
+    ui.setScale(scale_min - scale_step);
+    try std.testing.expectEqual(scale_min, ui.ui_scale);
+    ui.setScale(scale_max + scale_step);
+    try std.testing.expectEqual(scale_max, ui.ui_scale);
+    ui.resetScale();
+    try std.testing.expectEqual(@as(f32, 1), ui.ui_scale);
+    ui.setScale(std.math.nan(f32));
+    try std.testing.expectEqual(@as(f32, 1), ui.ui_scale);
 }
 
 test "video position wins over the review cursor once loaded" {
