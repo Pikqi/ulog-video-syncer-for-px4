@@ -135,7 +135,9 @@ pub fn main(init: std.process.Init) !void {
         c.cImGui_ImplGlfw_NewFrame();
         c.ImGui_NewFrame();
         if (ui.draw(&player, &telemetry, init.io, &folder)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
-        shortcuts.dispatch(&player, &ui, io.*.WantCaptureKeyboard, io.*.WantTextInput);
+        // WantTextInput is true only while an ImGui text field is active;
+        // shortcuts stay responsive while ImGui windows merely hold focus.
+        shortcuts.dispatch(&player, &ui, io.*.WantTextInput);
         c.ImGui_Render();
 
         gl.clearFramebuffer(width, height);

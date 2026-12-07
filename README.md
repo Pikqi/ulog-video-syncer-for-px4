@@ -151,9 +151,10 @@ Expand **ULog catalog and stream selection** to inspect or change the selection.
 
 Space toggles playback; Left/Right seek 5 s; Shift+Left/Right seek 30 s; Home
 seeks to the start; G toggles the graphs panel. Without a loaded video the seek
-keys move the telemetry review position instead. Shortcuts are skipped while
-typing in a text field or while UI keyboard navigation holds focus; click the
-video or empty background first.
+keys move the telemetry review position instead. Shortcuts work even while an
+ImGui window holds keyboard focus; they are suppressed only while typing in a
+text input field. Press `?` (Shift+/) to show or hide the in-app shortcut list,
+which is generated from the binding table itself.
 
 `-` and `+`/`=` shrink and grow the **whole UI** in 0.25x steps within
 0.5x..3.0x; `0` resets to 1.00x. Fonts, style metrics, floating window sizes
@@ -328,8 +329,11 @@ after 15 seconds; it checks lifecycle, not pixels or interactions.
   `+`/`=` scale the whole UI and `0` resets it; G toggles the graphs panel.
   Without a loaded video, the seek keys move the telemetry review position
   instead, and the disabled video controls are replaced by the telemetry
-  scrubber. Click the video background to release UI keyboard focus first.
-  Shortcuts do not steal input from text entry or UI navigation.
+  scrubber. Shortcuts respond even while an ImGui window holds keyboard
+  focus; typing in a text field is the only thing that suppresses them.
+- Press `?`: the shortcut list window appears and hides again, generated from
+  the binding table. While a text input field is active, bound keys are typed
+  into the field instead of triggering their action.
 - Press `+`/`-`: fonts, style metrics, window sizes and graph geometry all
   rescale together in 0.25x steps (0.5x..3.0x); `0` restores 1.00x.
 - EOF retains the final frame; **Play** at EOF restarts playback.

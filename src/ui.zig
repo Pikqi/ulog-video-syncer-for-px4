@@ -9,6 +9,7 @@ const TelemetryUi = @import("telemetry/ui.zig");
 const Folder = @import("folder.zig");
 const GraphUi = @import("telemetry/graphs_ui.zig");
 const Graphs = @import("telemetry/graphs.zig");
+const Shortcuts = @import("shortcuts.zig");
 
 path: [4096:0]u8 = @splat(0),
 seek_preview: f32 = 0,
@@ -16,6 +17,8 @@ dragging: bool = false,
 telemetry: TelemetryUi = .{},
 graphs: GraphUi = .{},
 show_graphs: bool = true,
+/// Shortcut help window, toggled with Shift+/ (?).
+show_help: bool = false,
 /// Video-less browsing: telemetry position in seconds past the session origin,
 /// acting as the position source whenever no video is loaded.
 review_position: f64 = 0,
@@ -43,6 +46,10 @@ pub fn setPath(self: *Ui, path: []const u8) void {
 }
 pub fn toggleGraphs(self: *Ui) void {
     self.show_graphs = !self.show_graphs;
+}
+
+pub fn toggleHelp(self: *Ui) void {
+    self.show_help = !self.show_help;
 }
 
 pub fn scaleUp(self: *Ui) void {
@@ -191,7 +198,27 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
     self.telemetry.drawOverlay(telemetry, telemetry.snapshot(position), self.window_scale_ratio);
     self.window_scale_ratio = 1;
     if (self.show_graphs) self.drawGraphs(player, telemetry, position);
+    self.drawHelp();
     return quit;
+}
+
+/// The shortcut list window, generated from the binding table. Auto height,
+/// centered horizontally so it stays visible above the graphs panel.
+fn drawHelp(self: *Ui) void {
+    if (!self.show_help) return;
+    const scale = self.ui_scale;
+    const display = c.ImGui_GetIO().*.DisplaySize;
+    const width = 440 * scale;
+    c.ImGui_SetNextWindowPos(.{ .x = (display.x - width) / 2, .y = display.y * 0.2 }, c.ImGuiCond_Appearing);
+    c.ImGui_SetNextWindowSize(.{ .x = width, .y = 0 }, c.ImGuiCond_Appearing);
+    if (c.ImGui_Begin("Keyboard shortcuts", null, c.ImGuiWindowFlags_NoCollapse)) {
+        c.ImGui_TextUnformatted("Press ? again to hide this list.");
+        c.ImGui_Separator();
+        for (Shortcuts.help_lines) |line| c.ImGui_BulletText("%s", line.ptr);
+        c.ImGui_Separator();
+        c.ImGui_TextDisabled("Shortcuts are suppressed only while typing in a text field.");
+    }
+    c.ImGui_End();
 }
 
 fn drawVideoControls(self: *Ui, player: *Player) void {
@@ -242,7 +269,7 @@ fn drawScaleControls(self: *Ui) void {
     if (c.ImGui_Button("+")) self.scaleUp();
     c.ImGui_SameLine();
     if (c.ImGui_Button("Reset")) self.resetScale();
-    c.ImGui_TextDisabled("Keys: - and +/= scale the UI, 0 resets the scale, [ and ] change playback speed");
+    c.ImGui_TextDisabled("Press ? (Shift+/) to show all shortcuts");
 }
 
 fn drawReviewControls(self: *Ui) void {
