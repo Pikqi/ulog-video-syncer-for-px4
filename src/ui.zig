@@ -83,8 +83,22 @@ pub fn applyScale(self: *Ui) void {
     const style = c.ImGui_GetStyle();
     style.* = self.default_style;
     c.ImGuiStyle_ScaleAllSizes(style, self.ui_scale);
+    // ScaleAllSizes truncates to whole pixels, so one-pixel borders and the
+    // separator thickness become zero below 1.0x. ImGui::SeparatorEx asserts
+    // on a nonpositive thickness; keep every border that exists in the
+    // pristine style at least one pixel instead of vanishing.
+    inline for (.{ "WindowBorderSize", "ChildBorderSize", "PopupBorderSize", "FrameBorderSize", "ImageBorderSize", "TabBorderSize", "TabBarBorderSize", "TabBarOverlineSize", "TreeLinesSize", "DragDropTargetBorderSize", "SeparatorSize", "SeparatorTextBorderSize", "MouseCursorScale" }) |field| {
+        @field(style.*, field) = pixelFloor(@field(self.default_style, field), @field(style.*, field));
+    }
     style.*.FontScaleMain = self.ui_scale;
     self.applied_scale = self.ui_scale;
+}
+
+/// Keeps a scaled size from truncating to zero when the pristine style is at
+/// least one pixel; zero-sized defaults stay zero.
+fn pixelFloor(pristine: f32, scaled: f32) f32 {
+    if (pristine >= 1 and scaled < 1) return 1;
+    return scaled;
 }
 
 /// Keeps the review timeline in sync with the active telemetry. Source changes
@@ -352,6 +366,16 @@ test "ui scale steps, clamps and resets" {
     try std.testing.expectEqual(@as(f32, 1), ui.ui_scale);
     ui.setScale(std.math.nan(f32));
     try std.testing.expectEqual(@as(f32, 1), ui.ui_scale);
+}
+
+test "scaled style sizes keep a one-pixel floor" {
+    // One-pixel borders survive scaling down; zero-sized defaults stay zero.
+    try std.testing.expectEqual(@as(f32, 1), pixelFloor(1, 0));
+    try std.testing.expectEqual(@as(f32, 1), pixelFloor(1, 0.75));
+    try std.testing.expectEqual(@as(f32, 2), pixelFloor(4, 2));
+    try std.testing.expectEqual(@as(f32, 3), pixelFloor(3, 3));
+    try std.testing.expectEqual(@as(f32, 0), pixelFloor(0, 0));
+    try std.testing.expectEqual(@as(f32, 0), pixelFloor(0.5, 0));
 }
 
 test "video position wins over the review cursor once loaded" {
