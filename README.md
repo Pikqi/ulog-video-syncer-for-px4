@@ -107,8 +107,10 @@ The installed executable is `zig-out/bin/ulog_syncer`.
 The positional argument can also be a **folder**. Folder mode scans only its
 immediate files (not subfolders), sorts filenames lexicographically, and opens
 the first video paused while importing the first `.ulg` log. Separate **Videos**
-and **ULogs** left/right arrow buttons select previous/next files, wrapping at
-either end. Each row shows the selected filename and its position in the list.
+left/right arrow buttons in the **Playback** tab and **ULogs** buttons in the
+**Telemetry** tab select previous/next files, wrapping at either end. Each row
+shows the selected filename and its position in the list; the folder path stays
+visible above the tabs.
 Video and log selection are independent: changing video does not change the log
 or telemetry offset; a successful log import replaces telemetry and resets the
 offset. Keyboard Left/Right still seek within the current video.
@@ -132,8 +134,8 @@ that import fails — and is never handed to the video player; an explicit
 
 A video is optional. Opened without one — `--ulog`, a positional `.ulg`, or a
 (log-only) folder — the application is a telemetry browser: once telemetry is
-imported, the video transport controls are hidden and a **Telemetry position**
-scrubber appears in place of video seeking.
+imported, the video transport controls in the **Playback** tab are hidden and a
+**Telemetry position** scrubber appears in place of video seeking.
 It spans the combined loaded telemetry range, the overlay, flight-path marker
 and graph cursor follow it live, and Left/Right (5 s), Shift+Left/Right (30 s),
 Home, the −5 s/+5 s buttons, and click/drag on any graph move it. The offset
@@ -144,8 +146,9 @@ the review position to zero (mirroring the offset reset).
 `--start <seconds>` opens the video paused at that review position (finite,
 nonnegative seconds; requires a video). It does not change the telemetry offset
 or establish synchronization. ULog telemetry is inspected and imported before
-the first UI frame; loaded stream sample counts are shown in the controls.
-Expand **ULog catalog and stream selection** to inspect or change the selection.
+the first UI frame; loaded stream sample counts are shown in the **Telemetry**
+tab's controls. Expand **ULog catalog and stream selection** to inspect or
+change the selection.
 
 ### Keyboard shortcuts and UI scale
 
@@ -158,8 +161,9 @@ which is generated from the binding table itself.
 
 `-` and `+`/`=` shrink and grow the **whole UI** in 0.25x steps within
 0.5x..3.0x; `0` resets to 1.00x. Fonts, style metrics, floating window sizes
-and graph geometry all rescale together, and the row beside **Show graphs**
-shows the current scale with matching buttons. Playback speed control moved
+and graph geometry all rescale together, and the row beside **Show graphs** in
+the **Display** tab shows the current scale with matching buttons. Playback
+speed control moved
 from `-`/`=` to `[` and `]` to free the plus/minus keys for scaling; the
 **Playback speed** combo box is unchanged.
 
@@ -177,7 +181,7 @@ The application reads ULog files directly. Startup imports compatible **instance
 another instance, and fails if no supported stream is usable. A missing
 optional/default topic is nonfatal when another stream is usable.
 
-In the GUI, enter a **ULog path** and choose **Inspect log**. The scrollable catalog
+In the GUI's **Telemetry** tab, enter a **ULog path** and choose **Inspect log**. The scrollable catalog
 lists every subscribed topic name/instance, including zero-record subscriptions;
 **Has data only** and a substring filter narrow it. Counts refer to observed `D`
 records, **not valid measurements**. Time ranges are optional integer microseconds;
@@ -319,6 +323,10 @@ after 15 seconds; it checks lifecycle, not pixels or interactions.
   path follow; loading a video afterwards returns seeking to the video.
 
 - Open an MP4 via the CLI or **Video path** and **Open**, including a spaced path.
+- The main window has **Playback**, **Telemetry** and **Display** tabs: video
+  path and transport/review controls; ULog import and offset controls; the
+  graphs toggle and UI scale. Switching tabs preserves the selection and each
+  tab's state; the folder path stays above the tabs and **Quit** below them.
 - The video is correctly oriented and letterboxed rather than stretched.
 - The Ulog Syncer panel stays visible and interactive over the video.
 - **Play/Pause**, **−5 s/+5 s**, and the position slider work.

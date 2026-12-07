@@ -86,7 +86,6 @@ fn drawLog(self: *Ui, session: *Session, io: std.Io) void {
 }
 
 pub fn drawControls(self: *Ui, session: *Session, io: std.Io) void {
-    c.ImGui_Separator();
     self.drawLog(session, io);
     const previous = session.offset_seconds;
     _ = c.ImGui_InputDoubleEx("Offset (s)", &session.offset_seconds, 0, 0, "%.3f", 0);

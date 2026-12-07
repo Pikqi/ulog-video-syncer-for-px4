@@ -153,43 +153,61 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
         c.ImGui_SetNextWindowSize(.{ .x = self.main_window_size.x * self.window_scale_ratio, .y = self.main_window_size.y * self.window_scale_ratio }, c.ImGuiCond_Always);
     }
     c.ImGui_SetNextWindowPos(.{ .x = 24 * scale, .y = 24 * scale }, c.ImGuiCond_FirstUseEver);
-    c.ImGui_SetNextWindowSize(.{ .x = 520 * scale, .y = @min(590 * scale, controls_height) }, c.ImGuiCond_FirstUseEver);
+    c.ImGui_SetNextWindowSize(.{ .x = 520 * scale, .y = @min(500 * scale, controls_height) }, c.ImGuiCond_FirstUseEver);
     if (c.ImGui_Begin("Ulog Syncer", null, 0)) {
         self.main_window_size = c.ImGui_GetWindowSize();
-        if (folder.path) |path| {
-            c.ImGui_TextUnformatted(path);
-            if (drawFileArrows("Videos", "##videos", &folder.videos, player.loading)) |video| {
-                self.setPath(video);
-                self.dragging = false;
-                player.load(video);
-            }
-            if (drawFileArrows("ULogs", "##logs", &folder.logs, false)) |log| {
-                self.telemetry.setLogPath(log);
-                if (self.telemetry.log_source.inspect(io_handle, telemetry.allocator, log)) {
-                    _ = self.telemetry.log_source.importSelected(io_handle, telemetry);
+        // The folder is shared context for both browsing rows, so it stays
+        // visible above the tabs; the Videos row lives in Playback and the
+        // ULogs row in Telemetry, the tabs that act on them.
+        if (folder.path) |path| c.ImGui_TextUnformatted(path);
+        if (c.ImGui_BeginTabBar("main", 0)) {
+            if (c.ImGui_BeginTabItem("Playback", null, 0)) {
+                if (folder.path != null) {
+                    if (drawFileArrows("Videos", "##videos", &folder.videos, player.loading)) |video| {
+                        self.setPath(video);
+                        self.dragging = false;
+                        player.load(video);
+                    }
+                    c.ImGui_Separator();
                 }
+                _ = c.ImGui_InputText("Video path", &self.path, self.path.len, 0);
+                c.ImGui_BeginDisabled(player.loading);
+                if (c.ImGui_Button("Open")) player.load(std.mem.sliceTo(&self.path, 0));
+                c.ImGui_EndDisabled();
+                c.ImGui_Separator();
+                if (player.loaded) {
+                    self.drawVideoControls(player);
+                } else {
+                    // Without a video the transport controls are replaced by the
+                    // telemetry review controls instead of staying disabled.
+                    self.dragging = false;
+                    c.ImGui_TextUnformatted(if (player.loading) "Loading video..." else "No video loaded: browsing telemetry only");
+                    if (player.errorMessage().len > 0) c.ImGui_TextUnformatted(player.errorMessage());
+                    self.drawReviewControls();
+                }
+                c.ImGui_EndTabItem();
             }
-            c.ImGui_Separator();
+            if (c.ImGui_BeginTabItem("Telemetry", null, 0)) {
+                if (folder.path != null) {
+                    if (drawFileArrows("ULogs", "##logs", &folder.logs, false)) |log| {
+                        self.telemetry.setLogPath(log);
+                        if (self.telemetry.log_source.inspect(io_handle, telemetry.allocator, log)) {
+                            _ = self.telemetry.log_source.importSelected(io_handle, telemetry);
+                        }
+                    }
+                    c.ImGui_Separator();
+                }
+                self.telemetry.drawControls(telemetry, io_handle);
+                c.ImGui_EndTabItem();
+            }
+            if (c.ImGui_BeginTabItem("Display", null, 0)) {
+                _ = c.ImGui_Checkbox("Show graphs", &self.show_graphs);
+                c.ImGui_SameLine();
+                self.drawScaleControls();
+                c.ImGui_EndTabItem();
+            }
+            c.ImGui_EndTabBar();
         }
-        _ = c.ImGui_InputText("Video path", &self.path, self.path.len, 0);
-        c.ImGui_BeginDisabled(player.loading);
-        if (c.ImGui_Button("Open")) player.load(std.mem.sliceTo(&self.path, 0));
-        c.ImGui_EndDisabled();
-        c.ImGui_Separator();
-        if (player.loaded) {
-            self.drawVideoControls(player);
-        } else {
-            // Without a video the transport controls are replaced by the
-            // telemetry review controls instead of staying disabled.
-            self.dragging = false;
-            c.ImGui_TextUnformatted(if (player.loading) "Loading video..." else "No video loaded: browsing telemetry only");
-            if (player.errorMessage().len > 0) c.ImGui_TextUnformatted(player.errorMessage());
-            self.drawReviewControls();
-        }
-        self.telemetry.drawControls(telemetry, io_handle);
-        _ = c.ImGui_Checkbox("Show graphs", &self.show_graphs);
-        c.ImGui_SameLine();
-        self.drawScaleControls();
         c.ImGui_Separator();
         quit = c.ImGui_Button("Quit");
     }
