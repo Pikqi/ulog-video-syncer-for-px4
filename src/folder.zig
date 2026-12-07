@@ -51,7 +51,7 @@ pub fn scan(io: std.Io, a: std.mem.Allocator, path: []const u8) !Folder {
             entry.kind;
         if (kind != .file) continue;
         const ext = std.fs.path.extension(entry.name);
-        const files = if (std.ascii.eqlIgnoreCase(ext, ".ulg")) &result.logs else if (isVideo(ext)) &result.videos else continue;
+        const files = if (isUlogPath(entry.name)) &result.logs else if (isVideo(ext)) &result.videos else continue;
         const joined = try std.fs.path.join(a, &.{ result.path.?, entry.name });
         defer a.free(joined);
         const owned = try a.dupeZ(u8, joined);
@@ -61,6 +61,10 @@ pub fn scan(io: std.Io, a: std.mem.Allocator, path: []const u8) !Folder {
     std.mem.sort([:0]const u8, result.videos.paths.items, {}, lessThan);
     std.mem.sort([:0]const u8, result.logs.paths.items, {}, lessThan);
     return result;
+}
+
+pub fn isUlogPath(path: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".ulg");
 }
 
 fn lessThan(_: void, a: [:0]const u8, b: [:0]const u8) bool {
@@ -113,6 +117,16 @@ test "empty and single-file lists cycle safely" {
     defer files.paths.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("only.mp4", files.step(true).?);
     try std.testing.expectEqualStrings("only.mp4", files.step(false).?);
+}
+
+test "ulog path detection is case-insensitive and extension-based" {
+    try std.testing.expect(isUlogPath("flight.ulg"));
+    try std.testing.expect(isUlogPath("FLIGHT.ULG"));
+    try std.testing.expect(isUlogPath("dir/log 2.ulg"));
+    try std.testing.expect(!isUlogPath("video.mp4"));
+    try std.testing.expect(!isUlogPath("flight.ulg.bak"));
+    try std.testing.expect(!isUlogPath("ulg"));
+    try std.testing.expect(!isUlogPath(""));
 }
 
 test "empty and log-only folders are valid snapshots" {

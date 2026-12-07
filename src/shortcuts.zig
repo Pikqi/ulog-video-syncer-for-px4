@@ -15,16 +15,22 @@ const Binding = struct {
     repeat: bool = false,
     handler: Handler,
 };
-const BindingTarget = enum { PLAYER, UI };
+const BindingTarget = enum { PLAYER, UI, SEEK };
+/// Seek handlers receive both the player and the UI: with a loaded video they
+/// seek the video, otherwise they move the video-less telemetry review cursor.
+const SeekContext = struct {
+    player: *Player,
+    ui: *Ui,
+};
 
 // Add keyboard shortcuts here. Modifiers must match exactly (lock keys ignored).
 const bindings = [_]Binding{
     .{ .key = c.GLFW_KEY_SPACE, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.togglePause) } },
-    .{ .key = c.GLFW_KEY_LEFT, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekBackward) } },
-    .{ .key = c.GLFW_KEY_RIGHT, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekForward) } },
-    .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekBackwardFast) } },
-    .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekForwardFast) } },
-    .{ .key = c.GLFW_KEY_HOME, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&seekStart) } },
+    .{ .key = c.GLFW_KEY_LEFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackward) } },
+    .{ .key = c.GLFW_KEY_RIGHT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekForward) } },
+    .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackwardFast) } },
+    .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekForwardFast) } },
+    .{ .key = c.GLFW_KEY_HOME, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekStart) } },
     .{ .key = c.GLFW_KEY_MINUS, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.decreaseSpeed) } },
     .{ .key = c.GLFW_KEY_EQUAL, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.increaseSpeed) } },
     .{ .key = c.GLFW_KEY_EQUAL, .modifiers = c.GLFW_MOD_SHIFT, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.increaseSpeed) } },
@@ -70,32 +76,34 @@ fn keyCallback(window: ?*c.GLFWwindow, key: c_int, _: c_int, action: c_int, modi
 pub fn dispatch(self: *Shortcuts, player: *Player, ui: *Ui, capture_keyboard: bool, text_input: bool) void {
     defer self.pending_count = 0;
     if (capture_keyboard or text_input) return;
+    var seek_context = SeekContext{ .player = player, .ui = ui };
     for (self.pending[0..self.pending_count]) |handler| {
         handler.fun(switch (handler.target) {
             .PLAYER => player,
             .UI => ui,
+            .SEEK => &seek_context,
         });
     }
 }
 
-fn seekBackward(player: *Player) void {
-    player.seekRelative(-5);
+fn seekBackward(context: *SeekContext) void {
+    if (context.player.loaded) context.player.seekRelative(-5) else context.ui.nudgeReview(-5);
 }
 
-fn seekForward(player: *Player) void {
-    player.seekRelative(5);
+fn seekForward(context: *SeekContext) void {
+    if (context.player.loaded) context.player.seekRelative(5) else context.ui.nudgeReview(5);
 }
 
-fn seekBackwardFast(player: *Player) void {
-    player.seekRelative(-30);
+fn seekBackwardFast(context: *SeekContext) void {
+    if (context.player.loaded) context.player.seekRelative(-30) else context.ui.nudgeReview(-30);
 }
 
-fn seekForwardFast(player: *Player) void {
-    player.seekRelative(30);
+fn seekForwardFast(context: *SeekContext) void {
+    if (context.player.loaded) context.player.seekRelative(30) else context.ui.nudgeReview(30);
 }
 
-fn seekStart(player: *Player) void {
-    player.seekAbsolute(0);
+fn seekStart(context: *SeekContext) void {
+    if (context.player.loaded) context.player.seekAbsolute(0) else context.ui.seekReview(0);
 }
 
 fn expectHandler(actual: ?Handler, target: BindingTarget, expected: anytype) !void {
@@ -108,11 +116,11 @@ test "shortcut matching respects actions and modifiers" {
     try expectHandler(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, 0), .PLAYER, &Player.togglePause);
     try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_REPEAT, 0) == null);
     try std.testing.expect(match(c.GLFW_KEY_SPACE, c.GLFW_RELEASE, 0) == null);
-    try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, 0), .PLAYER, &seekBackward);
-    try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_REPEAT, 0), .PLAYER, &seekForward);
-    try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_REPEAT, c.GLFW_MOD_SHIFT), .PLAYER, &seekBackwardFast);
-    try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT), .PLAYER, &seekForwardFast);
-    try expectHandler(match(c.GLFW_KEY_HOME, c.GLFW_PRESS, 0), .PLAYER, &seekStart);
+    try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, 0), .SEEK, &seekBackward);
+    try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_REPEAT, 0), .SEEK, &seekForward);
+    try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_REPEAT, c.GLFW_MOD_SHIFT), .SEEK, &seekBackwardFast);
+    try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT), .SEEK, &seekForwardFast);
+    try expectHandler(match(c.GLFW_KEY_HOME, c.GLFW_PRESS, 0), .SEEK, &seekStart);
     try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, c.GLFW_MOD_CONTROL) == null);
     try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT | c.GLFW_MOD_ALT) == null);
     try expectHandler(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, c.GLFW_MOD_CAPS_LOCK), .PLAYER, &Player.togglePause);
@@ -161,4 +169,19 @@ test "uncaptured shortcut events dispatch once in order" {
     try std.testing.expectEqual(@as(usize, 0), shortcuts.pending_count);
     shortcuts.dispatch(&player, &ui, false, false);
     try std.testing.expect(!player.paused);
+}
+
+test "seek shortcuts move the review cursor without a loaded video" {
+    var shortcuts: Shortcuts = .{};
+    var player: Player = .{ .handle = undefined, .renderer = undefined };
+    var ui: Ui = .{};
+    ui.review_duration = 10;
+    shortcuts.pending[0] = .{ .target = .SEEK, .fun = @ptrCast(&seekForwardFast) };
+    shortcuts.pending_count = 1;
+    shortcuts.dispatch(&player, &ui, false, false);
+    try std.testing.expectEqual(@as(f64, 10), ui.review_position);
+    shortcuts.pending[0] = .{ .target = .SEEK, .fun = @ptrCast(&seekStart) };
+    shortcuts.pending_count = 1;
+    shortcuts.dispatch(&player, &ui, false, false);
+    try std.testing.expectEqual(@as(f64, 0), ui.review_position);
 }

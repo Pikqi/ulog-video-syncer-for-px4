@@ -20,10 +20,10 @@ fn initialSelection() [graphs.groups.len]bool {
 
 const colors = [_]u32{ 0xff55b9ff, 0xff70df70, 0xff7060ff, 0xffe0a060, 0xff40eaff, 0xffd080e0, 0xffe0e080, 0xffa0a0a0 };
 
-pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, origin: u64, cursor: ?f64) ?f64 {
+pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, origin: u64, cursor: ?f64, seek_video: bool) ?f64 {
     if (c.ImGui_Button(if (self.show_list) "Hide graph selection" else "Choose graphs")) self.show_list = !self.show_list;
     c.ImGui_SameLine();
-    c.ImGui_TextUnformatted("Shared telemetry time axis | click/drag any graph to seek video");
+    c.ImGui_TextUnformatted(if (seek_video) "Shared telemetry time axis | click/drag any graph to seek video" else "Shared telemetry time axis | click/drag any graph to move the position");
     if (self.show_list) {
         _ = c.ImGui_InputText("Filter graphs", &self.filter, self.filter.len, 0);
         if (c.ImGui_Button("Select available")) {
@@ -71,7 +71,7 @@ pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, 
             if (!self.selected[i] or set.count(group) == 0) continue;
             drawn = true;
             c.ImGui_PushIDInt(@intCast(i));
-            if (self.drawGroup(set, a, group, origin, range, cursor)) |t| seek = t;
+            if (self.drawGroup(set, a, group, origin, range, cursor, seek_video)) |t| seek = t;
             c.ImGui_PopID();
         }
         if (!drawn) c.ImGui_TextUnformatted("No available graphs selected. Use Choose graphs to select plots.");
@@ -81,7 +81,7 @@ pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, 
     return seek;
 }
 
-fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Group, origin: u64, range: plot.Range, cursor: ?f64) ?f64 {
+fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Group, origin: u64, range: plot.Range, cursor: ?f64, seek_video: bool) ?f64 {
     c.ImGui_Separator();
     c.ImGui_TextUnformatted(graphs.title(group));
     var color_index: usize = 0;
@@ -177,7 +177,7 @@ fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Gr
                 c.ImGui_TextColored(colorVector(color), "%s: %.9g", s.label.ptr, @as(f64, value));
             }
         }
-        c.ImGui_TextDisabled("Click/drag to seek video");
+        c.ImGui_TextUnformatted(if (seek_video) "Click/drag to seek video" else "Click/drag to move the position");
         c.ImGui_EndTooltip();
     }
     const seek = if (c.ImGui_IsItemActive() and c.ImGui_IsMouseDown(0)) time else null;

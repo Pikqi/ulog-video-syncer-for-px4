@@ -84,10 +84,34 @@ pub fn snapshot(self: *const Session, position: ?f64) types.Snapshot {
     return result;
 }
 
+/// Latest sample timestamp across loaded streams, or null when none are.
+/// Validated streams are nonempty and sorted, so the last sample is the latest.
+pub fn endUs(self: *const Session) ?u64 {
+    var end: ?u64 = null;
+    inline for (types.kinds) |kind| {
+        if (@field(self, @tagName(kind))) |stream| {
+            const last = stream.samples[stream.samples.len - 1].timestamp_us;
+            end = @max(end orelse 0, last);
+        }
+    }
+    return end;
+}
+
 fn testStream(comptime T: type, allocator: std.mem.Allocator, path: []const u8, samples: []const types.Sample(T)) !types.Stream(T) {
     const owned = try allocator.dupe(types.Sample(T), samples);
     errdefer allocator.free(owned);
     return .{ .samples = owned, .path = try allocator.dupe(u8, path) };
+}
+
+test "end timestamp spans all loaded streams" {
+    var session: Session = .{ .allocator = std.testing.allocator };
+    defer session.deinit();
+    try std.testing.expect(session.endUs() == null);
+    try session.replace(.airspeed, try testStream(f32, session.allocator, "air", &.{.{ .timestamp_us = 2_000_000, .value = 4, .valid = true }}));
+    try session.replace(.battery, try testStream(types.Battery, session.allocator, "bat", &.{.{ .timestamp_us = 3_000_000, .value = .{ .voltage_v = 12, .current_a = 1, .remaining = 1 }, .valid = true }}));
+    try std.testing.expectEqual(@as(u64, 3_000_000), session.endUs().?);
+    session.unload(.battery);
+    try std.testing.expectEqual(@as(u64, 2_000_000), session.endUs().?);
 }
 
 test "extended source transaction preserves all sources on validation failure" {

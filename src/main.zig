@@ -17,20 +17,32 @@ pub fn main(init: std.process.Init) !void {
     // requiring UI automation or screenshots.
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const options = Args.parse(args[1..]) catch |err| {
-        std.log.err("Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path] [--] [video-or-folder-path]", .{});
+        std.log.err("Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path] [--] [video-folder-or-log-path]", .{});
         return err;
     };
 
     var folder: Folder = .{};
     defer folder.deinit(init.gpa);
     var video_path = options.path;
+    // An explicit --ulog wins over folder discovery and a positional .ulg
+    // file, matching the folder-mode override rule.
+    var startup_log = options.ulog;
+    var startup_log_explicit = options.ulog != null;
     if (options.path) |path| {
         const stat = try std.Io.Dir.cwd().statFile(init.io, path, .{});
         if (stat.kind == .directory) {
             folder = try Folder.scan(init.io, init.gpa, path);
             video_path = folder.videos.current();
-            if (options.start_seconds != null and video_path == null) return error.NoVideoForStartupSeek;
+        } else if (Folder.isUlogPath(path)) {
+            // A positional ULog is a log, never a video; browsing without a
+            // video is a supported mode.
+            video_path = null;
+            if (startup_log == null) {
+                startup_log = path;
+                startup_log_explicit = true;
+            } else std.log.info("Positional ULog '{s}' ignored; --ulog takes precedence", .{path});
         }
+        if (options.start_seconds != null and video_path == null) return error.NoVideoForStartupSeek;
     }
 
     _ = c.glfwSetErrorCallback(glfwError);
@@ -75,13 +87,14 @@ pub fn main(init: std.process.Init) !void {
     defer ui.telemetry.deinit(init.gpa);
     var telemetry: TelemetrySession = .{ .allocator = init.gpa };
     defer telemetry.deinit();
-    if (options.ulog orelse folder.logs.current()) |path| {
+    if (startup_log orelse folder.logs.current()) |path| {
         ui.telemetry.setLogPath(path);
         if (!ui.telemetry.log_source.inspect(init.io, init.gpa, path) or !ui.telemetry.log_source.importSelected(init.io, &telemetry)) {
             std.log.err("{s}", .{std.mem.sliceTo(&ui.telemetry.log_source.message, 0)});
-            // Explicit startup imports remain strict. Folder browsing allows
-            // skipping an unsupported/broken first log using the arrows.
-            if (options.ulog != null) return error.ULogStartupImportFailed;
+            // Explicit startup imports (--ulog or a positional .ulg file) remain
+            // strict. Folder browsing allows skipping an unsupported/broken
+            // first log using the arrows.
+            if (startup_log_explicit) return error.ULogStartupImportFailed;
         }
     }
     if (video_path) |path| {

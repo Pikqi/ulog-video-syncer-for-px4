@@ -1,0 +1,373 @@
+# Ulog Syncer
+
+A resizable GLFW/OpenGL window with libmpv video playback, Dear ImGui controls,
+and synchronized telemetry imported directly from ULog,
+written in Zig.
+
+## Requirements
+
+- **Zig 0.16.0**
+- Linux with a working graphical session and OpenGL 3.3-capable graphics driver
+- GLFW development headers/library (3.3 or newer) and `pkg-config`
+- libmpv development headers/library with the OpenGL render API
+- Git and network access for the initial Zig dependency fetch
+
+For example, on Debian/Ubuntu:
+
+```sh
+sudo apt install libglfw3-dev libgl1-mesa-dev libmpv-dev pkg-config git
+```
+
+On Arch Linux:
+
+```sh
+sudo pacman -S glfw mesa mpv pkgconf git
+```
+
+Dear ImGui, its generated C bindings, and its OpenGL backend come from
+`tiawl/cimgui.zig`, pinned to the `zig-0.16.0` tag's commit. The matching GLFW
+backend is compiled into this executable against **system GLFW**; GLFW is not
+built from source. ImGui uses its own OpenGL loader, while the application's
+three GL functions are loaded through `glfwGetProcAddress`. No binding
+regeneration or dependency updates are needed to build.
+
+The dependency prints `Unspecified platform backend` during builds because its
+built-in source-GLFW option is intentionally unused. This is harmless: the build
+adds the matching GLFW backend itself.
+
+The executable uses Zig's LLVM backend and LLD to support newer Linux CRT
+`.sframe` relocations. Other operating systems and cross-compilation are not
+validated in this milestone.
+
+### Nix development shell
+
+On Linux (x86_64 or aarch64), the flake provides **Zig 0.16.0**, `pkg-config`,
+Git, GLFW, libmpv, OpenGL libraries, GDB, and LLDB. `flake.lock` pins the package
+set; no system development packages are needed.
+
+```sh
+nix develop
+zig build
+zig build test
+zig build run -- "/path/to/video.mp4"
+```
+
+If flakes are not enabled in your Nix configuration, enter with
+`nix --extra-experimental-features 'nix-command flakes' develop` instead.
+For a single command without an interactive shell:
+
+```sh
+nix develop --command zig build -Doptimize=ReleaseSafe
+```
+
+The shell makes runtime libraries available to the executable and debuggers.
+Running the GUI still needs an existing graphical session with OpenGL 3.3;
+the shell does not create a display server or install a host graphics driver.
+On **non-NixOS Linux**, if GLFW cannot create an OpenGL context or Mesa reports
+driver-loading errors, use [nixGL](https://github.com/nix-community/nixGL) inside
+the shell to bridge the Nix libraries to the host graphics driver:
+
+```sh
+nix run --impure github:nix-community/nixGL -- ./zig-out/bin/ulog_syncer "/path/to/video.mp4"
+```
+
+nixGL's automatic driver selection requires `--impure` (especially for NVIDIA).
+On NixOS, normally run the executable directly in the shell.
+
+For debugging, build in the default **Debug** mode, then launch either debugger
+from the shell so it inherits the library paths:
+
+```sh
+zig build -Doptimize=Debug
+gdb --args ./zig-out/bin/ulog_syncer --ulog flight.ulg video.mp4
+# Alternatively:
+lldb -- ./zig-out/bin/ulog_syncer --ulog flight.ulg video.mp4
+```
+
+At the debugger prompt, use `run`, `bt` for a backtrace, and
+`break src/main.zig:LINE` (GDB) or `breakpoint set --file main.zig --line LINE`
+(LLDB) for a source breakpoint. If nixGL is needed, wrap the debugger instead of
+the executable, for example `nix run --impure github:nix-community/nixGL -- gdb
+--args ./zig-out/bin/ulog_syncer video.mp4`.
+
+## Build and run
+
+```sh
+zig build
+zig build run
+zig build run -- "/path/to/video.mp4"
+zig build run -- "/path/to/flight-folder"
+zig build run -- flight.ulg
+zig build run -- --ulog flight.ulg
+zig build run -- --ulog flight.ulg --start 30 video.mp4
+```
+
+The installed executable is `zig-out/bin/ulog_syncer`.
+
+The positional argument can also be a **folder**. Folder mode scans only its
+immediate files (not subfolders), sorts filenames lexicographically, and opens
+the first video paused while importing the first `.ulg` log. Separate **Videos**
+and **ULogs** left/right arrow buttons select previous/next files, wrapping at
+either end. Each row shows the selected filename and its position in the list.
+Video and log selection are independent: changing video does not change the log
+or telemetry offset; a successful log import replaces telemetry and resets the
+offset. Keyboard Left/Right still seek within the current video.
+
+Video extensions (case-insensitive): `.mp4`, `.mov`, `.mkv`, `.avi`, `.webm`,
+`.m4v`, `.mpg`, `.mpeg`, `.mts`, `.m2ts`, `.ts`, `.ogv`, `.3gp`.
+Log extension matching is also case-insensitive. Lists are a startup snapshot;
+restart to discover newly added files. Empty or video-only/log-only folders are
+allowed; unavailable navigation buttons are disabled. A bad folder log displays
+an error without discarding existing telemetry, so you can select another log.
+An explicit `--ulog` overrides the initial folder log and still fails startup if
+that explicit import fails. `--start` applies only to the initially opened video
+and requires the folder to contain a recognized video.
+
+The positional argument can also be a single `.ulg` file (case-insensitive
+extension). It is imported like an explicit `--ulog` — startup also fails when
+that import fails — and is never handed to the video player; an explicit
+`--ulog` takes precedence over it.
+
+### Browsing without a video
+
+A video is optional. Opened without one — `--ulog`, a positional `.ulg`, or a
+(log-only) folder — the application is a telemetry browser: once telemetry is
+imported, a **Telemetry position** scrubber appears in place of video seeking.
+It spans the combined loaded telemetry range, the overlay, flight-path marker
+and graph cursor follow it live, and Left/Right (5 s), Shift+Left/Right (30 s),
+Home, the −5 s/+5 s buttons, and click/drag on any graph move it. The offset
+still applies on top of this position exactly as it does for video. Loading a
+video returns the position source to the video; telemetry source changes reset
+the review position to zero (mirroring the offset reset).
+
+`--start <seconds>` opens the video paused at that review position (finite,
+nonnegative seconds; requires a video). It does not change the telemetry offset
+or establish synchronization. ULog telemetry is inspected and imported before
+the first UI frame; loaded stream sample counts are shown in the controls.
+Expand **ULog catalog and stream selection** to inspect or change the selection.
+
+## Native ULog telemetry
+
+```sh
+zig build run -- --ulog flight.ulg video.mp4
+zig build check-ulog -- --list flight.ulg
+zig build check-ulog -- --validate flight.ulg
+# Explicit selection; "none" disables a stream:
+zig build check-ulog -- --validate flight.ulg --sticks-instance 1 --airspeed-instance none
+```
+
+The application reads ULog files directly. Startup imports compatible **instance 0** only, never substitutes
+another instance, and fails if no supported stream is usable. A missing
+optional/default topic is nonfatal when another stream is usable.
+
+In the GUI, enter a **ULog path** and choose **Inspect log**. The scrollable catalog
+lists every subscribed topic name/instance, including zero-record subscriptions;
+**Has data only** and a substring filter narrow it. Counts refer to observed `D`
+records, **not valid measurements**. Time ranges are optional integer microseconds;
+`null` means unknown. Format-only/nested definitions are available separately.
+Container information, parameters, strings, syncs and dropouts are counts, not
+topic rows. Dropout durations are summarized but do not invalidate a timeline.
+
+Choose compatible telemetry instances or **None**, then **Import selected
+telemetry**. Inspection changes only pending discovery, not playback or offset.
+Failed inspection retains the old catalog/selections; failed import retains all
+active streams and offset. Successful whole-log import replaces the entire stream
+set atomically, clears an unselected old stream, and resets offset once. The
+earliest selected sample is the origin; the ULog header timestamp is metadata only.
+**Inspected (pending)** and **Active single-log import** are separate labels. Unload clears single-log provenance; pending discovery remains.
+
+All profiles require scalar `uint64_t timestamp`:
+
+| Indicator | PX4 topic | Required fields / interpretation |
+| --- | --- | --- |
+| Sticks | `manual_control_setpoint` | `float roll`, `float pitch`, `float yaw`, `float throttle`, `bool valid`; axes -1..1, throttle normalized from -1..1 to 0..1 |
+| Airspeed | `airspeed_validated` | `float indicated_airspeed_m_s`, `bool airspeed_sensor_measurement_valid`; indicated airspeed in m/s |
+| Attitude | `vehicle_attitude` | `float[4] q` in w/x/y/z order; roll, pitch, yaw displayed in degrees |
+| Altitude | `vehicle_global_position` | `float alt`; metres above mean sea level (not height above ground/home) |
+| Ground speed | `vehicle_local_position` | `float vx`, `float vy`, `bool v_xy_valid`; horizontal speed `sqrt(vx² + vy²)` in m/s |
+| Battery | `battery_status` | `float voltage_v`, `float current_a`, `float remaining`, `bool connected`; V, A, and charge percentage |
+| Flight mode | `vehicle_status` | `uint8_t nav_state`, `uint8_t arming_state`; PX4 mode name and armed state, with raw numeric codes |
+
+Non-finite values, invalid velocity, disconnected batteries, negative/unknown
+battery measurements or charge outside 0..1 produce invalid samples, not dropped
+records. Quaternions must be finite and unit-length within a 0.01 squared-norm
+tolerance; small norm errors are normalized, zero/malformed quaternions are invalid.
+Negative AMSL altitude is valid. Unknown/custom mode codes remain visible numerically.
+All indicators use the same offset and independent 500 ms freshness/range checks;
+low-rate status or battery topics can therefore show stale data between updates.
+Select battery/topic instances explicitly when instance 0 is not the desired source.
+Attitude also has a graphical artificial horizon: blue sky, brown ground, a fixed
+yellow aircraft reference, a 10-degree pitch ladder, and bank ticks at 0, ±10,
+±20, ±30, ±45, and ±60 degrees. Nose-up pitch moves the horizon down; right bank
+rotates it counterclockwise. Yaw remains a numeric readout, not horizon rotation.
+Unavailable/invalid/stale attitude shows a crossed-out instrument, never a fake
+level horizon. This is a log-review visualization, not a flight-certified instrument.
+For a manual graphical check, confirm level flight puts the horizon through the
+aircraft reference, positive pitch adds sky below the reference, right roll tilts
+the horizon up on the right, and seeking to missing/stale data crosses it out.
+`check-ulog --validate` checks all selected streams and accepts
+`--attitude-instance`, `--altitude-instance`, `--ground_speed-instance`,
+`--battery-instance`, and `--flight_mode-instance` (number or `none`) in addition
+to the existing instance flags.
+
+Reordering,
+extra fields, primitive/fixed-array/nested types, forward references, and internal
+padding are supported. Nested layouts retain padding; only final top-level
+padding may be omitted. Renamed older PX4 stick fields (`x/y/z/r`) and raw RC
+channels are deliberately not inferred. Invalid/non-finite measurements remain
+on the timeline. Duplicate timestamps are retained; decreasing selected timestamps
+fail. Stick and airspeed normalization follows the native ULog field contracts.
+
+The reader validates framing, required metadata lengths, schema conflicts, active
+subscriptions/removals and orphan data IDs. Unknown compatible record types and
+versions warn. Unknown incompatibility flags fail; `DATA_APPENDED` fails explicitly.
+An incomplete final record is discarded with a warning; partial file headers fail.
+There is no middle-corruption recovery. Unresolvable unrelated layouts stay visible
+with status, while malformed grammar or known-layout payload corruption fails.
+Missing flag records are accepted as all-zero flags with a warning: this matches
+pyulog's default behavior and was checked on its public version-0 `test/sample.ulg`.
+
+Inspection and extraction are sequential buffered passes, each with one reusable
+65,535-byte payload buffer. Extraction rebuilds schemas and subscriptions rather
+than trusting cached IDs. Inode, size and modification time are checked against
+inspection and before/after scanning. These checks are not cryptographic: use
+**closed, stable logs**, not files currently being recorded. Scanning is synchronous
+and blocks the UI; background loading, progress and cancellation are not implemented.
+
+Configurable defaults in `src/ulog/types.zig`: 4 GiB scanned bytes, 4,096 schemas,
+8 MiB owned strings, 65,536 fields, nesting depth 32, 16,384 subscription events,
+8,192 topic rows, 64 warning categories (repeats aggregated), two million samples
+per selected stream, and 256 MiB combined selected sample bytes. Sample-byte limits
+count sample content; growing array capacity/allocator overhead can use additional
+bounded memory. No per-record index or general decoded value tree is retained.
+The 4 GiB ceiling is provisional headroom, not a claim of large-log validation;
+available public fixtures span 0.9–4.1 MB. Private logs are not committed.
+
+### Offline reference verification
+
+Public fixtures from `https://github.com/PX4/pyulog/tree/main/test` used for
+catalog comparison: `sample.ulg`, `sample_log_small.ulg`, and `sample_px4_events.ulg`.
+All populated topic-instance counts matched pyulog; native discovery additionally
+retains 28, 2, and 15 zero-record subscriptions respectively. The small fixture
+uses the current airspeed profile but older incompatible stick names; the events
+fixture has a current-profile stick sample. Larger representative flight-log
+performance, private firmware-log comparisons and manual GUI checks remain local
+verification tasks. Synthetic tests cover exact timestamps, validity, and normalized values. A ReleaseSafe headless process measured approximately 7 ms
+for listing the 4.1 MB legacy fixture, 5 ms for inspection plus extraction/lookup
+of the 0.9 MB small fixture, and 8 ms for the 1.6 MB events fixture, with about
+13 MiB peak RSS (Linux `wait4`, including process overhead; small warm-cache runs,
+not representative large-log benchmarks). Synthetic tests cover reordered fields and exact timestamps
+beyond float integer precision, and allocation-failure cleanup.
+
+## Synchronization and verification
+
+Original integer microsecond timestamps are retained. The earliest first sample
+among loaded streams is their shared origin. Telemetry is queried at
+`video position + offset` — or, with no loaded video, at the review position
+plus offset; a positive offset displays later telemetry.
+Numeric offset entry and ±0.01 s / ±1 s buttons work while paused.
+Changing or unloading a source resets the offset to zero; failed imports leave
+previously loaded data and the offset intact.
+
+Lookup holds the latest sample without interpolation; the last duplicate wins.
+Outside each stream's range, for invalid/non-finite measurements, or when the
+held sample is more than 500 ms old, that indicator shows **No telemetry**.
+All seven indicators have independent availability. The stick overlay uses Mode 2:
+left yaw/throttle, right roll/pitch.
+
+```sh
+zig build -Doptimize=ReleaseSafe
+zig build test
+zig build check-ulog -- --validate flight.ulg
+zig build run -- --smoke-test
+zig build run -- --smoke-test "/path/to/video.mp4"
+zig fmt --check build.zig src
+```
+
+`--smoke-test` requires a display and real GL context. It renders at least 60 UI
+frames and, with media, at least 10 video render calls. It fails on mpv errors or
+after 15 seconds; it checks lifecycle, not pixels or interactions.
+
+## Manual smoke-test checklist
+
+- Inspect a log without compatible telemetry: catalog is still usable.
+- Inspect another log while paused with a nonzero offset: active telemetry/offset stay unchanged.
+- Select a nonzero instance explicitly or None, import, and verify absent streams are cleared.
+- Fail inspection/import (bad schema, changed file, appended data): previous state stays intact.
+- Check zero-record topic labels, has-data/name filters, definitions and warning display.
+- Unload telemetry: active provenance is cleared but pending inspection remains.
+- Run `zig build run -- --smoke-test --ulog flight.ulg video.mp4` for lifecycle coverage.
+- Open a `.ulg` file or a log-only folder without a video: the telemetry scrubber
+  appears, seeks keys and graph click/drag move it, and the overlay and flight
+  path follow; loading a video afterwards returns seeking to the video.
+
+- Open an MP4 via the CLI or **Video path** and **Open**, including a spaced path.
+- The video is correctly oriented and letterboxed rather than stretched.
+- The Ulog Syncer panel stays visible and interactive over the video.
+- **Play/Pause**, **−5 s/+5 s**, and the position slider work.
+- Seeking while paused changes the frame without resuming playback.
+- Dragging the slider previews a position; releasing commits an exact seek.
+- Space toggles playback; Left/Right seek 5 s; Shift+Left/Right seek 30 s;
+  Home seeks to the beginning. Without a loaded video, the seek keys move the
+  telemetry review position instead. Click the video background to release UI
+  keyboard focus first. Shortcuts do not steal input from text entry or UI
+  navigation.
+- EOF retains the final frame; **Play** at EOF restarts playback.
+- Invalid media shows an error; a valid file can be opened afterward.
+- Import a ULog; verify the selected indicators display data where available.
+- While paused, offset edits change telemetry without moving the video.
+- Seek forward/backward; telemetry follows mpv's reported position.
+- Unload/reload sources; the common origin is recomputed and offset resets.
+- Resize, minimize, and restore preserve rendering during pause and playback.
+- **Quit** and the native window close control exit cleanly.
+
+Rendering uses framebuffer dimensions, including on high-DPI displays. While
+minimized, drawing is skipped and the event loop waits to avoid busy spinning.
+ImGui layout persistence is disabled, so no `imgui.ini` is created.
+
+Newly opened videos start paused. mpv handles decoding and audio playback and
+preserves aspect ratio. Its own UI, keyboard bindings, and user configuration
+are disabled. There is no native file picker in this milestone. The path field
+holds up to 4095 bytes; CLI paths are passed directly to mpv.
+
+Playback position and duration come from mpv property notifications, not a
+separate application clock. Commands are asynchronous and event polling is
+nonblocking, allowing video rendering and control on the main GL thread.
+
+## Source layout
+
+- `src/main.zig`: window, context, backend lifecycle, and frame loop
+- `src/ui.zig`: UI state and widgets
+- `src/player.zig`: mpv lifecycle, playback state, commands, and rendering
+- `src/args.zig`: CLI options and argument parsing, with unit tests
+- `src/playback.zig`: playback helpers and seek bounds, with unit tests
+- `src/gl.zig`: minimal OpenGL loader and framebuffer clearing
+- `src/c.h` / `src/c.zig`: shared C imports
+- `src/ulog.zig` / `src/ulog/`: native framing, owned catalog, schema layouts and checked decoding
+- `src/ulog_tests.zig`: deterministic binary fixtures and headless parser/extraction tests
+- `src/ulog_check.zig`: headless topic listing and selected import/lookup validation
+- `src/telemetry/types.zig`: owned streams, sample values, lookup results
+- `src/telemetry/importers/px4_ulog.zig`: explicit PX4 profiles and selected stream candidates
+- `src/telemetry/log_source.zig`: transactional pending discovery/selection and active provenance
+- `src/telemetry/lookup.zig`: checked time conversion and binary-search queries
+- `src/telemetry/session.zig`: source ownership, transactional reloads and offset
+- `src/telemetry/ui.zig`: ULog import/offset controls and seven-indicator overlay
+- `src/telemetry_tests.zig`: headless unit-test root
+
+### Adding another data format
+
+The playback session depends only on `types.zig` and `lookup.zig`, never on file formats,
+file I/O, or PX4 column names. Importers return owned `types.Stream(T)` values
+allocated with the session allocator. The contract is nonempty samples sorted
+by original microsecond timestamps (duplicates allowed), normalized stick axes
+(-1..1), throttle (0..1), and indicated airspeed (m/s). Invalid measurements remain
+on the timeline with `valid = false`. Staleness is a per-stream policy.
+
+New importers belong under `src/telemetry/importers/`. `Session.replace` takes
+ownership only after validating a single stream; `Session.replaceSources` validates
+the complete candidate set before changing anything and clears absent sources.
+On failure the caller owns all candidates and previous playback data is unchanged.
+The lookup and overlay require no parser changes.
+
+No runtime plugin/vtable system is needed: the normalized stream contract is the
+extension boundary. Session tests construct samples directly, without file fixtures.

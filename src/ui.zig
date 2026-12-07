@@ -4,9 +4,11 @@ const Ui = @This();
 const Player = @import("player.zig");
 const playback = @import("playback.zig");
 const TelemetrySession = @import("telemetry/session.zig");
+const types = @import("telemetry/types.zig");
 const TelemetryUi = @import("telemetry/ui.zig");
 const Folder = @import("folder.zig");
 const GraphUi = @import("telemetry/graphs_ui.zig");
+const Graphs = @import("telemetry/graphs.zig");
 
 path: [4096:0]u8 = @splat(0),
 seek_preview: f32 = 0,
@@ -14,6 +16,11 @@ dragging: bool = false,
 telemetry: TelemetryUi = .{},
 graphs: GraphUi = .{},
 show_graphs: bool = true,
+/// Video-less browsing: telemetry position in seconds past the session origin,
+/// acting as the position source whenever no video is loaded.
+review_position: f64 = 0,
+review_duration: f64 = 0,
+review_revision: u64 = 0,
 
 pub fn setPath(self: *Ui, path: []const u8) void {
     const len = @min(path.len, self.path.len - 1);
@@ -24,9 +31,42 @@ pub fn toggleGraphs(self: *Ui) void {
     self.show_graphs = !self.show_graphs;
 }
 
+/// Keeps the review timeline in sync with the active telemetry. Source changes
+/// reset the position, mirroring the offset reset on source changes.
+fn refreshReview(self: *Ui, telemetry: *const TelemetrySession) void {
+    if (self.review_revision != telemetry.revision) {
+        self.review_revision = telemetry.revision;
+        self.review_position = 0;
+    }
+    const end = @max(telemetry.endUs() orelse 0, self.telemetry.log_source.graphs.end_us);
+    self.review_duration = if (end > telemetry.origin_us)
+        @as(f64, @floatFromInt(end - telemetry.origin_us)) / 1_000_000
+    else
+        0;
+    self.review_position = std.math.clamp(self.review_position, 0, self.review_duration);
+}
+
+/// The position driving telemetry lookup: the video when one is loaded,
+/// otherwise the review cursor once telemetry is available.
+fn activePosition(self: *const Ui, player: *const Player) ?f64 {
+    if (player.loaded) return player.position;
+    return if (self.review_duration > 0) self.review_position else null;
+}
+
+pub fn seekReview(self: *Ui, seconds: f64) void {
+    if (!std.math.isFinite(seconds)) return;
+    self.review_position = std.math.clamp(seconds, 0, self.review_duration);
+}
+
+pub fn nudgeReview(self: *Ui, delta: f64) void {
+    if (!std.math.isFinite(delta)) return;
+    self.seekReview(self.review_position + delta);
+}
+
 /// Returns true when the user requests application shutdown.
 pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle: std.Io, folder: *Folder) bool {
     var quit = false;
+    self.refreshReview(telemetry);
     c.ImGui_SetNextWindowPos(.{ .x = 24, .y = 24 }, c.ImGuiCond_FirstUseEver);
     c.ImGui_SetNextWindowSize(.{ .x = 520, .y = 590 }, c.ImGuiCond_FirstUseEver);
     if (c.ImGui_Begin("Ulog Syncer", null, 0)) {
@@ -86,28 +126,52 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
         c.ImGui_TextUnformatted(time);
         c.ImGui_TextUnformatted(if (player.loading) "Loading..." else if (!player.loaded) "No video" else if (player.eof) "End of video" else if (player.seeking) "Seeking..." else if (player.paused) "Paused" else "Playing");
         if (player.errorMessage().len > 0) c.ImGui_TextUnformatted(player.errorMessage());
+        if (!player.loaded) self.drawReviewControls();
         self.telemetry.drawControls(telemetry, io_handle);
         _ = c.ImGui_Checkbox("Show graphs", &self.show_graphs);
         c.ImGui_Separator();
         quit = c.ImGui_Button("Quit");
     }
     c.ImGui_End();
-    TelemetryUi.drawOverlay(telemetry, telemetry.snapshot(player.position));
-    if (self.show_graphs) self.drawGraphs(player, telemetry);
+    const position = self.activePosition(player);
+    TelemetryUi.drawOverlay(telemetry, telemetry.snapshot(position));
+    if (self.show_graphs) self.drawGraphs(player, telemetry, position);
     return quit;
 }
 
-fn drawGraphs(self: *Ui, player: *Player, telemetry: *const TelemetrySession) void {
+fn drawReviewControls(self: *Ui) void {
+    if (self.review_duration <= 0) return;
+    // Scope IDs: the -5 s/+5 s labels would otherwise collide with the
+    // disabled video seek buttons in the same window.
+    c.ImGui_PushID("review");
+    defer c.ImGui_PopID();
+    c.ImGui_Separator();
+    c.ImGui_TextUnformatted("No video loaded: browsing telemetry only");
+    var preview: f32 = @floatCast(self.review_position);
+    _ = c.ImGui_SliderFloat("Telemetry position", &preview, 0, @floatCast(self.review_duration));
+    self.seekReview(preview);
+    if (c.ImGui_Button("-5 s")) self.nudgeReview(-5);
+    c.ImGui_SameLine();
+    if (c.ImGui_Button("+5 s")) self.nudgeReview(5);
+    c.ImGui_SameLine();
+    var buffer: [96]u8 = undefined;
+    c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Telemetry {d:.2} / {d:.2} s", .{ self.review_position, self.review_duration }) catch unreachable);
+    c.ImGui_TextUnformatted("Arrow keys and graph click/drag also move this position");
+}
+
+fn drawGraphs(self: *Ui, player: *Player, telemetry: *TelemetrySession, position: ?f64) void {
     const display = c.ImGui_GetIO().*.DisplaySize;
     const height = display.y * 0.45;
     c.ImGui_SetNextWindowPos(.{ .x = 0, .y = display.y - height }, c.ImGuiCond_Appearing);
     c.ImGui_SetNextWindowSize(.{ .x = display.x, .y = height }, c.ImGuiCond_Appearing);
     if (c.ImGui_Begin("Telemetry graphs", null, c.ImGuiWindowFlags_NoCollapse)) {
         const source = &self.telemetry.log_source;
-        const cursor = if (player.position) |p| p + telemetry.offset_seconds else null;
-        if (self.graphs.render(&source.graphs, telemetry.allocator, source.graph_revision, telemetry.origin_us, cursor)) |t| {
-            const video_time = t - telemetry.offset_seconds;
-            if (player.loaded and player.seekable and player.duration != null and video_time >= 0 and video_time <= player.duration.?) player.seekAbsolute(video_time);
+        const cursor = if (position) |p| p + telemetry.offset_seconds else null;
+        if (self.graphs.render(&source.graphs, telemetry.allocator, source.graph_revision, telemetry.origin_us, cursor, player.loaded)) |t| {
+            const target = t - telemetry.offset_seconds;
+            if (player.loaded) {
+                if (player.seekable and player.duration != null and target >= 0 and target <= player.duration.?) player.seekAbsolute(target);
+            } else self.seekReview(target);
         }
     }
     c.ImGui_End();
@@ -133,4 +197,62 @@ fn drawFileArrows(label: [*:0]const u8, id: [*:0]const u8, files: *Folder.Files,
     else
         "No matching files");
     return selected;
+}
+
+fn testStream(comptime T: type, allocator: std.mem.Allocator, path: []const u8, samples: []const types.Sample(T)) !types.Stream(T) {
+    const owned = try allocator.dupe(types.Sample(T), samples);
+    errdefer allocator.free(owned);
+    return .{ .samples = owned, .path = try allocator.dupe(u8, path) };
+}
+
+test "review cursor tracks telemetry ranges, clamps and resets on source change" {
+    const a = std.testing.allocator;
+    var ui: Ui = .{};
+    defer ui.telemetry.deinit(a);
+    var session: TelemetrySession = .{ .allocator = a };
+    defer session.deinit();
+
+    ui.refreshReview(&session);
+    try std.testing.expectEqual(@as(f64, 0), ui.review_duration);
+
+    try session.replace(.airspeed, try testStream(f32, a, "air", &.{
+        .{ .timestamp_us = 1_000_000, .value = 4, .valid = true },
+        .{ .timestamp_us = 4_000_000, .value = 5, .valid = true },
+    }));
+    ui.refreshReview(&session);
+    try std.testing.expectEqual(@as(f64, 3), ui.review_duration);
+
+    ui.nudgeReview(10);
+    try std.testing.expectEqual(@as(f64, 3), ui.review_position);
+    ui.nudgeReview(-10);
+    try std.testing.expectEqual(@as(f64, 0), ui.review_position);
+    ui.seekReview(std.math.nan(f64));
+    try std.testing.expectEqual(@as(f64, 0), ui.review_position);
+
+    var graphs_set: Graphs.Set = .{};
+    try graphs_set.series.append(a, .{ .group = .vibration, .label = try a.dupeZ(u8, "vib") });
+    graphs_set.end_us = 6_000_000;
+    ui.telemetry.log_source.graphs = graphs_set;
+    ui.refreshReview(&session);
+    try std.testing.expectEqual(@as(f64, 5), ui.review_duration);
+    ui.seekReview(4);
+    try std.testing.expectEqual(@as(f64, 4), ui.review_position);
+
+    try session.replace(.airspeed, try testStream(f32, a, "air", &.{.{ .timestamp_us = 1_000_000, .value = 4, .valid = true }}));
+    ui.refreshReview(&session);
+    try std.testing.expectEqual(@as(f64, 0), ui.review_position);
+    try std.testing.expectEqual(@as(f64, 5), ui.review_duration);
+}
+
+test "video position wins over the review cursor once loaded" {
+    var ui: Ui = .{};
+    ui.review_duration = 10;
+    ui.review_position = 4;
+    var player: Player = .{ .handle = undefined, .renderer = undefined };
+    try std.testing.expectEqual(@as(?f64, 4), ui.activePosition(&player));
+    player.loaded = true;
+    player.position = null;
+    try std.testing.expect(ui.activePosition(&player) == null);
+    player.position = 2;
+    try std.testing.expectEqual(@as(?f64, 2), ui.activePosition(&player));
 }
