@@ -89,8 +89,15 @@ fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Gr
     var ymax: f32 = if (group == .vibration) 12 else 1;
     for (set.series.items) |*s| {
         if (s.group != group or s.samples.items.len == 0) continue;
-        c.ImGui_TextColored(colorVector(colors[color_index % colors.len]), "%s", s.label.ptr);
+        const color = colors[color_index % colors.len];
         color_index += 1;
+        c.ImGui_TextColored(colorVector(color), "%s", s.label.ptr);
+        if (cursor) |t| {
+            if (plot.hoverValue(s.samples.items, origin, t, 500_000)) |value| {
+                c.ImGui_SameLine();
+                c.ImGui_TextColored(colorVector(color), "%.4g", @as(f64, value));
+            }
+        }
         if (s.columns == null) {
             const cols = a.alloc(plot.Column, self.width) catch {
                 self.error_message = true;
