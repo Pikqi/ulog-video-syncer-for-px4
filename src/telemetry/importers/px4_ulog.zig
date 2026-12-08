@@ -40,7 +40,22 @@ fn validity(comptime kind: types.Kind) ?[]const u8 {
 }
 fn profile(comptime kind: types.Kind, c: *ulog.Catalog, id: usize, d: *ulog.Diagnostic) !void {
     _ = try ulog.schema.requireField(c, id, "timestamp", .uint64_t, d);
-    if (validity(kind)) |name| _ = try ulog.schema.requireField(c, id, name, .bool, d);
+    if (validity(kind)) |name| {
+        d.setField(name);
+        const field = ulog.schema.findField(c, id, name) catch |err| switch (err) {
+            error.MissingField => null,
+            else => return err,
+        };
+        if (field) |f| {
+            if (f.primitive != .bool or f.array != null) return error.WrongFieldType;
+        } else if (kind == .airspeed) {
+            // Newer PX4 replaced the airspeed validity bool with the
+            // airspeed_source enum (SOURCE_DISABLED = -1).
+            _ = try ulog.schema.requireField(c, id, "airspeed_source", .int8_t, d);
+        } else {
+            return error.MissingField;
+        }
+    }
     for (names(kind)) |name| _ = try ulog.schema.requireField(c, id, name, .float, d);
     if (kind == .position) {
         inline for (.{ "lat", "lon" }) |name| {
@@ -105,8 +120,18 @@ const Extractor = struct {
                 if (list.items.len > 0 and time < list.items[list.items.len - 1].timestamp_us) return error.DecreasingTimestamp;
                 var valid = true;
                 if (validity(kind)) |name| {
-                    d.setField(name);
-                    valid = try ulog.decode.boolean(payload, try ulog.schema.findField(c, id, name));
+                    const field = ulog.schema.findField(c, id, name) catch |err| switch (err) {
+                        error.MissingField => null,
+                        else => return err,
+                    };
+                    if (field) |f| {
+                        d.setField(name);
+                        valid = try ulog.decode.boolean(payload, f);
+                    } else {
+                        d.setField("airspeed_source");
+                        const source = try ulog.schema.findField(c, id, "airspeed_source");
+                        valid = try ulog.decode.integer(i8, payload, source.offset) >= 0;
+                    }
                 }
                 var values: [4]f32 = @splat(0);
                 for (names(kind), 0..) |name, i| {

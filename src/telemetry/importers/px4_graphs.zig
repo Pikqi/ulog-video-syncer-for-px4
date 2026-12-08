@@ -67,7 +67,7 @@ const rules = [_]Rule{
     .{ .group = .vision_attitude, .topic = "vehicle_visual_odometry", .fields = &.{"q"}, .transform = .yaw },
     .{ .group = .vision_rates, .topic = "vehicle_visual_odometry", .fields = &.{ "angular_velocity", "rollspeed", "pitchspeed", "yawspeed" }, .scale = deg },
     .{ .group = .vision_latency, .topic = "vehicle_visual_odometry", .fields = &.{"timestamp_sample"}, .transform = .latency, .scale = 0.001 },
-    .{ .group = .airspeed, .topic = "airspeed_validated", .fields = &.{ "true_airspeed_m_s", "indicated_airspeed_m_s", "true_ground_minus_wind_m_s" } },
+    .{ .group = .airspeed, .topic = "airspeed_validated", .fields = &.{ "true_airspeed_m_s", "indicated_airspeed_m_s", "true_ground_minus_wind_m_s", "calibraded_airspeed_synth_m_s" } },
     .{ .group = .airspeed, .topic = "airspeed", .fields = &.{"indicated_airspeed_m_s"} },
     .{ .group = .airspeed, .topic = "vehicle_local_position", .fields = &.{"vx"}, .transform = .norm2 },
     .{ .group = .airspeed, .topic = "vehicle_global_position", .fields = &.{"vel_n"}, .transform = .norm2 },

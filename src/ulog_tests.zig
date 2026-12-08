@@ -312,6 +312,52 @@ test "ULog PX4 compatibility is explicit with no nonzero default substitution" {
     try std.testing.expectEqual(@as(?u8, null), px4.defaults(&c).sticks);
 }
 
+test "ULog airspeed accepts newer PX4 airspeed_source schema" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var f = try Fixture.init(1);
+    defer f.deinit();
+    try f.record('F', "airspeed_validated:uint64_t timestamp;float indicated_airspeed_m_s;int8_t airspeed_source;");
+    try f.subscription(4, 0, "airspeed_validated");
+    var air: [13]u8 = @splat(0);
+    std.mem.writeInt(u64, air[0..8], 1000000, .little);
+    std.mem.writeInt(u32, air[8..12], @bitCast(@as(f32, 12.5)), .little);
+    air[12] = 1;
+    try f.sample(4, &air);
+    std.mem.writeInt(u64, air[0..8], 2000000, .little);
+    air[12] = 255;
+    try f.sample(4, &air);
+    std.mem.writeInt(u64, air[0..8], 3000000, .little);
+    air[12] = 0;
+    try f.sample(4, &air);
+    var d: ulog.Diagnostic = .{};
+    var c = try inspectBytes(Fixture.a, f.bytes.items, .{}, &d);
+    defer c.deinit();
+    try std.testing.expect(px4.compatible(.airspeed, &c, 0));
+    try std.testing.expectEqual(@as(?u8, 0), px4.defaults(&c).airspeed);
+    var broken = try Fixture.init(1);
+    defer broken.deinit();
+    try broken.record('F', "airspeed_validated:uint64_t timestamp;float indicated_airspeed_m_s;");
+    try broken.subscription(4, 0, "airspeed_validated");
+    var c2 = try inspectBytes(Fixture.a, broken.bytes.items, .{}, &d);
+    defer c2.deinit();
+    try std.testing.expect(!px4.compatible(.airspeed, &c2, 0));
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "test.ulg", .data = f.bytes.items });
+    const path = try std.fmt.allocPrint(Fixture.a, ".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
+    defer Fixture.a.free(path);
+    var catalog = try ulog.inspect(std.testing.io, Fixture.a, path, .{}, &d);
+    defer catalog.deinit();
+    var candidate = try px4.extract(std.testing.io, Fixture.a, &catalog, .{ .airspeed = 0 }, &d);
+    defer candidate.deinit(Fixture.a);
+    const Sample = @import("telemetry/types.zig").Sample(f32);
+    const expected = [_]Sample{
+        .{ .timestamp_us = 1000000, .value = 12.5, .valid = true },
+        .{ .timestamp_us = 2000000, .value = 12.5, .valid = false },
+        .{ .timestamp_us = 3000000, .value = 12.5, .valid = true },
+    };
+    try std.testing.expectEqualSlices(Sample, &expected, candidate.airspeed.?.samples);
+}
+
 fn extractionAllocations(a: std.mem.Allocator, path: []const u8) !void {
     var d: ulog.Diagnostic = .{};
     var catalog = try ulog.inspect(std.testing.io, a, path, .{}, &d);
