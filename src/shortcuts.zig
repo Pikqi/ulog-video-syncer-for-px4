@@ -31,10 +31,12 @@ const SeekContext = struct {
 // [ and ] to free the plus/minus keys for scaling. Shift+/ (?) toggles help.
 const bindings = [_]Binding{
     .{ .key = c.GLFW_KEY_SPACE, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.togglePause) }, .help = "Space: toggle play/pause" },
-    .{ .key = c.GLFW_KEY_LEFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackward) }, .help = "Left: seek 5 s back (Shift: 30 s)" },
-    .{ .key = c.GLFW_KEY_RIGHT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekForward) }, .help = "Right: seek 5 s forward (Shift: 30 s)" },
+    .{ .key = c.GLFW_KEY_LEFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackward) }, .help = "Left: seek 5 s back (Shift: 30 s, Alt: 0.5 s)" },
+    .{ .key = c.GLFW_KEY_RIGHT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekForward) }, .help = "Right: seek 5 s forward (Shift: 30 s, Alt: 0.5 s)" },
     .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackwardFast) } },
     .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekForwardFast) } },
+    .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_ALT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackwardFine) } },
+    .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_ALT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekForwardFine) } },
     .{ .key = c.GLFW_KEY_HOME, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekStart) }, .help = "Home: seek to the start" },
     .{ .key = c.GLFW_KEY_MINUS, .repeat = true, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleDown) }, .help = "- and + / =: shrink and grow the whole UI" },
     .{ .key = c.GLFW_KEY_EQUAL, .repeat = true, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleUp) } },
@@ -124,6 +126,14 @@ fn seekForwardFast(context: *SeekContext) void {
     if (context.player.loaded) context.player.seekRelative(30) else context.ui.nudgeReview(30);
 }
 
+fn seekBackwardFine(context: *SeekContext) void {
+    if (context.player.loaded) context.player.seekRelative(-0.5) else context.ui.nudgeReview(-0.5);
+}
+
+fn seekForwardFine(context: *SeekContext) void {
+    if (context.player.loaded) context.player.seekRelative(0.5) else context.ui.nudgeReview(0.5);
+}
+
 fn seekStart(context: *SeekContext) void {
     if (context.player.loaded) context.player.seekAbsolute(0) else context.ui.seekReview(0);
 }
@@ -142,6 +152,8 @@ test "shortcut matching respects actions and modifiers" {
     try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_REPEAT, 0), .SEEK, &seekForward);
     try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_REPEAT, c.GLFW_MOD_SHIFT), .SEEK, &seekBackwardFast);
     try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT), .SEEK, &seekForwardFast);
+    try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, c.GLFW_MOD_ALT), .SEEK, &seekBackwardFine);
+    try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_REPEAT, c.GLFW_MOD_ALT), .SEEK, &seekForwardFine);
     try expectHandler(match(c.GLFW_KEY_HOME, c.GLFW_PRESS, 0), .SEEK, &seekStart);
     try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, c.GLFW_MOD_CONTROL) == null);
     try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT | c.GLFW_MOD_ALT) == null);
