@@ -6,6 +6,7 @@ const Player = @import("player.zig");
 const Shortcuts = @import("shortcuts.zig");
 const Args = @import("args.zig").Args;
 const Workspace = @import("workspace.zig");
+const video_export = @import("export/run.zig");
 
 fn glfwError(code: c_int, description: [*c]const u8) callconv(.c) void {
     std.log.err("GLFW ({d}): {s}", .{ code, if (description != null) std.mem.span(description) else "unknown error" });
@@ -24,7 +25,7 @@ pub fn main(init: std.process.Init) !u8 {
         std.log.err(usage, .{});
         return err;
     };
-    if (options.export_path != null) return error.ExportNotImplemented;
+    if (options.export_path != null) return runExport(init, options);
 
     // Telemetry, folder and filename-sync state resolve before any window
     // exists; the strict startup import fails here without opening one.
@@ -127,5 +128,48 @@ pub fn main(init: std.process.Init) !u8 {
         if (options.smoke_test and frames >= 60 and (!startup_video or player.rendered_frames >= 10)) break;
     }
     if (options.smoke_test) std.log.info("Smoke test rendered {d} UI frames, {d} video frames; shutting down", .{ frames, player.rendered_frames });
+    return 0;
+}
+
+/// `--export`: no GUI loop. A hidden window provides the GL context; the
+/// export renders into its own FBO and never swaps buffers.
+fn runExport(init: std.process.Init, options: Args) !u8 {
+    var workspace = Workspace.init(init.gpa, init.io);
+    defer workspace.deinit();
+    workspace.startup(options) catch |err| {
+        if (err == error.ULogStartupImportFailed) std.log.err("{s}", .{std.mem.sliceTo(&workspace.log_source.message, 0)});
+        return err;
+    };
+    if (options.offset_seconds) |offset| workspace.session.offset_seconds = offset;
+
+    _ = c.glfwSetErrorCallback(glfwError);
+    if (c.glfwInit() == c.GLFW_FALSE) return error.GlfwInitializationFailed;
+    defer c.glfwTerminate();
+    c.glfwWindowHint(c.GLFW_CONTEXT_VERSION_MAJOR, 3);
+    c.glfwWindowHint(c.GLFW_CONTEXT_VERSION_MINOR, 3);
+    c.glfwWindowHint(c.GLFW_OPENGL_PROFILE, c.GLFW_OPENGL_CORE_PROFILE);
+    c.glfwWindowHint(c.GLFW_VISIBLE, c.GLFW_FALSE);
+    const window = c.glfwCreateWindow(64, 64, "Ulog Syncer export", null, null) orelse return error.WindowCreationFailed;
+    defer c.glfwDestroyWindow(window);
+    c.glfwMakeContextCurrent(window);
+    c.glfwSwapInterval(0);
+    const gl = try Gl.init();
+    var player = try Player.init(.encode);
+    defer player.deinit();
+
+    const summary = video_export.run(.{
+        .io = init.io,
+        .gpa = init.gpa,
+        .gl = gl,
+        .player = &player,
+        .workspace = &workspace,
+        .output_path = options.export_path.?,
+        .from_seconds = options.from_seconds,
+        .to_seconds = options.to_seconds,
+    }) catch |err| switch (err) {
+        error.Interrupted => return 130,
+        else => return err,
+    };
+    std.log.info("export: wrote {d} frames to {s}", .{ summary.frames, options.export_path.? });
     return 0;
 }

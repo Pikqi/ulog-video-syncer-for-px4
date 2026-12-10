@@ -17,7 +17,7 @@
         {
           default = assert pkgs.zig.version == "0.16.0";
             pkgs.mkShell {
-              packages = with pkgs; [ zig pkg-config git gdb lldb ];
+              packages = with pkgs; [ zig pkg-config git gdb lldb ffmpeg-headless ];
               buildInputs = runtimeLibraries;
 
               # Zig does not use the Nix compiler wrapper's runtime search paths.

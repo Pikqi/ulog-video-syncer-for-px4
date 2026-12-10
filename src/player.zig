@@ -15,6 +15,9 @@ eof: bool = false,
 position: ?f64 = null,
 duration: ?f64 = null,
 rendered_frames: usize = 0,
+/// Counts MPV_EVENT_PLAYBACK_RESTART: after a load or seek, the first frame
+/// has been shown and time-pos holds its PTS.
+playback_restarts: u64 = 0,
 video_ready: bool = false,
 error_buffer: [512:0]u8 = @splat(0),
 
@@ -41,12 +44,22 @@ pub fn init(mode: Mode) !Player {
     }) |option| {
         if (c.mpv_set_option_string(handle, option[0], option[1]) < 0) return error.MpvOptionFailed;
     }
+    // Encode extras beyond the export spec: load-scripts=no keeps user and
+    // builtin Lua scripts out of the pipeline. gpu-dumb-mode=yes disables
+    // the cached-output path: a paused (still) frame is otherwise drawn into
+    // a cache texture and blitted into the target FBO, and under Mesa that
+    // blit intermittently left the export FBO black for a whole run (7 of 8
+    // runs black with internal_format 0, about half with GL_RGBA8; 18 of 18
+    // correct with dumb mode). The export renders 1:1 without scaling, so
+    // dumb mode loses nothing that matters here: colors match the source
+    // within 1/255, and it is about 2.5x faster under llvmpipe.
     if (mode == .encode) for ([_][2][*:0]const u8{
         .{ "audio", "no" },              .{ "untimed", "yes" },
         .{ "framedrop", "no" },          .{ "hr-seek", "yes" },
         .{ "hr-seek-framedrop", "no" },  .{ "hwdec", "no" },
         .{ "sid", "no" },                .{ "sub-auto", "no" },
-        .{ "video-timing-offset", "0" },
+        .{ "video-timing-offset", "0" }, .{ "load-scripts", "no" },
+        .{ "gpu-dumb-mode", "yes" },
     }) |option| {
         if (c.mpv_set_option_string(handle, option[0], option[1]) < 0) return error.MpvOptionFailed;
     };
@@ -150,6 +163,7 @@ pub fn pollEvents(self: *Player) void {
         const event = c.mpv_wait_event(self.handle, 0).*;
         switch (event.event_id) {
             c.MPV_EVENT_NONE => break,
+            c.MPV_EVENT_PLAYBACK_RESTART => self.playback_restarts += 1,
             c.MPV_EVENT_FILE_LOADED => {
                 self.loaded = true;
                 self.loading = false;
@@ -200,12 +214,19 @@ pub const Target = struct {
     height: c_int,
     /// GUI: true (mpv may wait for the frame's display time). Encode: false.
     block_for_target_time: bool = true,
+    /// GUI: true, render() polls mpv_render_context_update itself. Encode:
+    /// false, the caller already did through nextFrame(); a second poll could
+    /// consume the update flag of a frame queued in between, and that frame
+    /// would be drawn while nextFrame() had reported a redraw.
+    poll_update: bool = true,
 };
 
 pub fn render(self: *Player, target: Target) void {
-    _ = c.mpv_render_context_update(self.renderer);
+    if (target.poll_update) _ = c.mpv_render_context_update(self.renderer);
     if (!self.loaded) return;
-    var fbo: c.mpv_opengl_fbo = .{ .fbo = @intCast(target.fbo), .w = target.width, .h = target.height, .internal_format = 0 };
+    // 0x8058 = GL_RGBA8, the format of the export's renderbuffer; 0 lets mpv
+    // guess (default framebuffer).
+    var fbo: c.mpv_opengl_fbo = .{ .fbo = @intCast(target.fbo), .w = target.width, .h = target.height, .internal_format = if (target.fbo == 0) 0 else 0x8058 };
     var flip: c_int = 1;
     var block: c_int = @intFromBool(target.block_for_target_time);
     var params = [_]c.mpv_render_param{
