@@ -134,13 +134,14 @@ pub fn main(init: std.process.Init) !u8 {
 /// `--export`: no GUI loop. A hidden window provides the GL context; the
 /// export renders into its own FBO and never swaps buffers.
 fn runExport(init: std.process.Init, options: Args) !u8 {
+    try video_export.checkSource(init.io, options.path.?);
     var workspace = Workspace.init(init.gpa, init.io);
     defer workspace.deinit();
     workspace.startup(options) catch |err| {
         if (err == error.ULogStartupImportFailed) std.log.err("{s}", .{std.mem.sliceTo(&workspace.log_source.message, 0)});
         return err;
     };
-    if (options.offset_seconds) |offset| workspace.session.offset_seconds = offset;
+    try video_export.prepare(&workspace, options, init.io, init.gpa);
 
     _ = c.glfwSetErrorCallback(glfwError);
     if (c.glfwInit() == c.GLFW_FALSE) return error.GlfwInitializationFailed;

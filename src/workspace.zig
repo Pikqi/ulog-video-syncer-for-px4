@@ -26,6 +26,9 @@ log_path: PathBuffer = @splat(0),
 pinned_log: PathBuffer = @splat(0),
 /// Result of the last filename load or sync rename.
 message: [1024:0]u8 = @splat(0),
+/// True when the current video's file-name offset was applied (sync suffix parsed and its
+/// log active). Reset on every openVideo. Export requires it or an explicit --offset.
+filename_offset_applied: bool = false,
 
 pub fn init(allocator: std.mem.Allocator, io: std.Io) Workspace {
     return .{ .allocator = allocator, .io = io, .session = .{ .allocator = allocator } };
@@ -98,6 +101,7 @@ pub fn importLog(self: *Workspace, path: []const u8) bool {
 pub fn openVideo(self: *Workspace, path: []const u8) bool {
     if (path.len == 0) return false;
     storePath(&self.video_path, path);
+    self.filename_offset_applied = false;
     self.applyFilenameSync(std.mem.sliceTo(&self.video_path, 0));
     return true;
 }
@@ -137,6 +141,7 @@ fn applyFilenameSync(self: *Workspace, video: []const u8) void {
     }
     // Set after any import, which resets the offset to zero.
     self.session.offset_seconds = parsed.offsetSeconds();
+    self.filename_offset_applied = true;
     self.setMessage("From filename: ULog '{s}', offset {d:.3} s", .{ parsed.ulog_stem, self.session.offset_seconds });
 }
 
@@ -246,6 +251,20 @@ test "pinned --ulog wins over the filename log; matching stems take the offset" 
     try std.testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(&ws.message, 0), "takes precedence") != null);
     _ = ws.openVideo("v__pinned__off-0.250s.mp4");
     try std.testing.expectEqual(@as(f64, -0.25), ws.session.offset_seconds);
+}
+
+test "filename_offset_applied is set only when the name's offset applies" {
+    var ws = testWorkspace();
+    defer ws.deinit();
+    ws.log_source.active_path = try ws.allocator.dupe(u8, "logs/pinned.ulg");
+    storePath(&ws.pinned_log, "logs/pinned.ulg");
+    _ = ws.openVideo("v__pinned__off-0.250s.mp4");
+    try std.testing.expect(ws.filename_offset_applied);
+    _ = ws.openVideo("v__other__off+1.000s.mp4");
+    try std.testing.expect(!ws.filename_offset_applied);
+    _ = ws.openVideo("v__pinned__off-0.250s.mp4");
+    _ = ws.openVideo("plain.mp4");
+    try std.testing.expect(!ws.filename_offset_applied);
 }
 
 test "sync name needs a loaded video and an active log" {

@@ -8,8 +8,83 @@ const Gl = @import("../gl.zig");
 const Player = @import("../player.zig");
 const Workspace = @import("../workspace.zig");
 const Args = @import("../args.zig").Args;
+const Folder = @import("../folder.zig");
 const encoder = @import("encoder.zig");
 const range = @import("range.zig");
+
+pub const PrepareError = error{
+    ExportNeedsVideoFile,
+    ExportWithoutTelemetry,
+    ExportOffsetUnknown,
+    ExportOutputExists,
+    ExportOutputDirMissing,
+    FfmpegNotFound,
+    FfmpegMissingLibx264,
+} || std.Io.Dir.StatFileError || std.mem.Allocator.Error;
+
+/// Rejects a folder or a .ulg before Workspace.startup, so nothing is scanned.
+pub fn checkSource(io: std.Io, path: []const u8) !void {
+    if (Folder.isUlogPath(path)) {
+        std.log.err("--export needs a video file; '{s}' is a ULog (use --ulog)", .{path});
+        return error.ExportNeedsVideoFile;
+    }
+    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch |err| {
+        std.log.err("cannot open video '{s}': {s}", .{ path, @errorName(err) });
+        return err;
+    };
+    if (stat.kind == .directory) {
+        std.log.err("--export needs a video file, not a folder: {s}", .{path});
+        return error.ExportNeedsVideoFile;
+    }
+}
+
+/// After Workspace.startup: checks telemetry, applies --offset (or requires
+/// the file-name offset), checks the output path and ffmpeg. Logs the offset
+/// source.
+pub fn prepare(workspace: *Workspace, options: Args, io: std.Io, gpa: std.mem.Allocator) PrepareError!void {
+    if (workspace.session.endUs() == null) {
+        if (workspace.message[0] != 0) std.log.err("{s}", .{std.mem.sliceTo(&workspace.message, 0)});
+        std.log.err("no telemetry: save the offset in the video name (Ctrl+S in the GUI) or pass --ulog", .{});
+        return error.ExportWithoutTelemetry;
+    }
+    if (options.offset_seconds) |offset| {
+        workspace.session.offset_seconds = offset;
+        std.log.info("offset: --offset {d:.3} s (overrides filename)", .{offset});
+    } else if (workspace.filename_offset_applied) {
+        std.log.info("offset: {d:.3} s from the video name", .{workspace.session.offset_seconds});
+    } else {
+        std.log.err("offset unknown: the video name has no applicable sync suffix; pass --offset S (use --offset 0 to export unsynchronized)", .{});
+        return error.ExportOffsetUnknown;
+    }
+
+    const output = options.export_path.?;
+    const cwd = std.Io.Dir.cwd();
+    if (cwd.statFile(io, output, .{})) |_| {
+        std.log.err("output already exists (never overwritten): {s}", .{output});
+        return error.ExportOutputExists;
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            std.log.err("cannot check output '{s}': {s}", .{ output, @errorName(err) });
+            return err;
+        },
+    }
+    const dir = std.fs.path.dirname(output) orelse ".";
+    const dir_ok = if (cwd.statFile(io, dir, .{})) |stat| stat.kind == .directory else |_| false;
+    if (!dir_ok) {
+        std.log.err("output directory does not exist: {s}", .{dir});
+        return error.ExportOutputDirMissing;
+    }
+
+    encoder.probe(io, gpa) catch |err| {
+        switch (err) {
+            error.FfmpegNotFound => std.log.err("ffmpeg not found on PATH (inside 'nix develop' it comes from ffmpeg-headless)", .{}),
+            error.FfmpegMissingLibx264 => std.log.err("ffmpeg on PATH has no libx264 encoder", .{}),
+            error.OutOfMemory => {},
+        }
+        return err;
+    };
+}
 
 pub const Options = struct {
     io: std.Io,
@@ -184,7 +259,10 @@ pub fn run(options: Options) RunError!Summary {
     gl.get_integerv(Gl.MAX_RENDERBUFFER_SIZE, &max_renderbuffer);
     const size = try range.outputSize(player.getInt("video-out-params/dw") orelse 0, player.getInt("video-out-params/dh") orelse 0, player.getInt("video-out-params/rotate") orelse 0, max_renderbuffer);
     const duration = player.getDouble("duration") orelse return error.VideoLoadFailed;
-    const r = try range.resolve(options.from_seconds, options.to_seconds, duration);
+    const r = range.resolve(options.from_seconds, options.to_seconds, duration) catch |err| {
+        std.log.err("export range is empty: --from {d:.3} s, video ends at {d:.3} s", .{ options.from_seconds orelse 0, duration });
+        return err;
+    };
     if (options.to_seconds) |to| if (to > duration) std.log.info("export: --to {d:.3} s is past the end; exporting to the end ({d:.3} s)", .{ to, duration });
     const container_fps = player.getDouble("container-fps");
     const fps = range.chooseFps(container_fps, player.getDouble("estimated-vf-fps"));
@@ -205,9 +283,15 @@ pub fn run(options: Options) RunError!Summary {
     player.seekAbsolute(r.from);
     const first_pts = switch (try awaitFrame(&state, options.timeouts.first_frame_s, options.timeouts.settle_s, r.from - range.hr_seek_tolerance - 1e-6, restarts, error.FirstFrameTimeout)) {
         .frame => |pts| pts,
-        .eof, .stalled => return error.ExportRangeEmpty,
+        .eof, .stalled => {
+            std.log.err("export range is empty: no frame at or after {d:.3} s", .{r.from});
+            return error.ExportRangeEmpty;
+        },
     };
-    if (!range.includes(r, first_pts)) return error.ExportRangeEmpty;
+    if (!range.includes(r, first_pts)) {
+        std.log.err("export range is empty: the first frame after {d:.3} s is at {d:.3} s, past {d:.3} s", .{ r.from, first_pts, r.to });
+        return error.ExportRangeEmpty;
+    }
 
     std.log.info("export: {s} -> {s}; {d}x{d} @ {d:.3} fps; video {d:.3}-{d:.3} s; offset {d:.3} s", .{ video, options.output_path, size.width, size.height, fps, r.from, r.to, options.workspace.session.offset_seconds });
 
