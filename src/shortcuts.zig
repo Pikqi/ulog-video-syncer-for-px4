@@ -45,6 +45,7 @@ const bindings = [_]Binding{
     .{ .key = c.GLFW_KEY_LEFT_BRACKET, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.decreaseSpeed) }, .help = "[ and ]: decrease and increase playback speed" },
     .{ .key = c.GLFW_KEY_RIGHT_BRACKET, .repeat = true, .handler = .{ .target = .PLAYER, .fun = @ptrCast(&Player.increaseSpeed) } },
     .{ .key = c.GLFW_KEY_G, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.toggleGraphs) }, .help = "G: show or hide the telemetry graphs panel" },
+    .{ .key = c.GLFW_KEY_F, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.toggleGraphsFullscreen) }, .help = "F: toggle the telemetry graphs panel fullscreen" },
     .{ .key = c.GLFW_KEY_SLASH, .modifiers = c.GLFW_MOD_SHIFT, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.toggleHelp) }, .help = "?: show or hide this shortcut help" },
 };
 
@@ -166,6 +167,8 @@ test "shortcut matching respects actions and modifiers" {
     try expectHandler(match(c.GLFW_KEY_LEFT_BRACKET, c.GLFW_PRESS, 0), .PLAYER, &Player.decreaseSpeed);
     try expectHandler(match(c.GLFW_KEY_RIGHT_BRACKET, c.GLFW_PRESS, 0), .PLAYER, &Player.increaseSpeed);
     try expectHandler(match(c.GLFW_KEY_G, c.GLFW_PRESS, 0), .UI, &Ui.toggleGraphs);
+    try expectHandler(match(c.GLFW_KEY_F, c.GLFW_PRESS, 0), .UI, &Ui.toggleGraphsFullscreen);
+    try std.testing.expect(match(c.GLFW_KEY_F, c.GLFW_REPEAT, 0) == null);
     try expectHandler(match(c.GLFW_KEY_SLASH, c.GLFW_PRESS, c.GLFW_MOD_SHIFT), .UI, &Ui.toggleHelp);
     try std.testing.expect(match(c.GLFW_KEY_SLASH, c.GLFW_PRESS, 0) == null);
     try std.testing.expect(match(c.GLFW_KEY_SLASH, c.GLFW_REPEAT, c.GLFW_MOD_SHIFT) == null);
@@ -260,4 +263,22 @@ test "seek shortcuts move the review cursor without a loaded video" {
     shortcuts.pending_count = 1;
     shortcuts.dispatch(&player, &ui, false);
     try std.testing.expectEqual(@as(f64, 0), ui.review_position);
+}
+
+test "fullscreen graphs shortcut toggles and reveals the panel" {
+    var shortcuts: Shortcuts = .{};
+    var player: Player = .{ .handle = undefined, .renderer = undefined };
+    var ui: Ui = .{};
+    ui.show_graphs = false;
+    shortcuts.pending[0] = .{ .target = .UI, .fun = @ptrCast(&Ui.toggleGraphsFullscreen) };
+    shortcuts.pending_count = 1;
+    shortcuts.dispatch(&player, &ui, false);
+    try std.testing.expect(ui.graphs_fullscreen and ui.show_graphs);
+    shortcuts.pending_count = 1;
+    shortcuts.dispatch(&player, &ui, false);
+    try std.testing.expect(!ui.graphs_fullscreen and ui.show_graphs);
+    // Typing in a text field leaves the layout unchanged.
+    shortcuts.pending_count = 1;
+    shortcuts.dispatch(&player, &ui, true);
+    try std.testing.expect(!ui.graphs_fullscreen);
 }

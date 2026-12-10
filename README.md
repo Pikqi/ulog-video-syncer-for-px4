@@ -153,7 +153,9 @@ change the selection.
 ### Keyboard shortcuts and UI scale
 
 Space toggles playback; Left/Right seek 5 s; Shift+Left/Right seek 30 s; Home
-seeks to the start; G toggles the graphs panel. Without a loaded video the seek
+seeks to the start; G toggles the graphs panel; F toggles it fullscreen (the
+panel, normally pinned to the bottom 45% of the window, fills the whole window
+until F is pressed again). Without a loaded video the seek
 keys move the telemetry review position instead. Shortcuts work even while an
 ImGui window holds keyboard focus; they are suppressed only while typing in a
 text input field. Press `?` (Shift+/) to show or hide the in-app shortcut list,
@@ -166,6 +168,14 @@ the **Display** tab shows the current scale with matching buttons. Playback
 speed control moved
 from `-`/`=` to `[` and `]` to free the plus/minus keys for scaling; the
 **Playback speed** combo box is unchanged.
+
+### Telemetry graphs
+
+The **Telemetry graphs** panel opens with Altitude Estimate, Roll Angle, Pitch
+Angle, Airspeed / Ground Speed, Manual Control Inputs and Vibration Metrics
+selected (the default set lives in `src/telemetry/graphs.zig`); graphs whose
+fields are not logged are skipped. **Choose graphs** lists every family; its
+**Filter graphs** box is a case-insensitive substring match on the graph title.
 
 ## Native ULog telemetry
 
@@ -334,7 +344,8 @@ after 15 seconds; it checks lifecycle, not pixels or interactions.
 - Dragging the slider previews a position; releasing commits an exact seek.
 - Space toggles playback; Left/Right seek 5 s; Shift+Left/Right seek 30 s;
   Home seeks to the beginning; `[` and `]` change playback speed; `-` and
-  `+`/`=` scale the whole UI and `0` resets it; G toggles the graphs panel.
+  `+`/`=` scale the whole UI and `0` resets it; G toggles the graphs panel
+  and F toggles it fullscreen (F again restores the bottom 45% layout).
   Without a loaded video, the seek keys move the telemetry review position
   instead, and the disabled video controls are replaced by the telemetry
   scrubber. Shortcuts respond even while an ImGui window holds keyboard

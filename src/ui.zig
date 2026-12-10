@@ -17,6 +17,11 @@ dragging: bool = false,
 telemetry: TelemetryUi = .{},
 graphs: GraphUi = .{},
 show_graphs: bool = true,
+/// F: the graphs panel fills the whole window instead of the bottom 45%.
+graphs_fullscreen: bool = false,
+/// One-shot: raise the graphs panel above the other windows on the frame
+/// fullscreen is entered, so it is not left behind the floating windows.
+focus_graphs: bool = false,
 /// Shortcut help window, toggled with Shift+/ (?).
 show_help: bool = false,
 /// Video-less browsing: telemetry position in seconds past the session origin,
@@ -46,6 +51,16 @@ pub fn setPath(self: *Ui, path: []const u8) void {
 }
 pub fn toggleGraphs(self: *Ui) void {
     self.show_graphs = !self.show_graphs;
+}
+
+/// Toggles the fullscreen graphs panel; entering fullscreen also shows the
+/// panel if it was hidden.
+pub fn toggleGraphsFullscreen(self: *Ui) void {
+    self.graphs_fullscreen = !self.graphs_fullscreen;
+    if (self.graphs_fullscreen) {
+        self.show_graphs = true;
+        self.focus_graphs = true;
+    }
 }
 
 pub fn toggleHelp(self: *Ui) void {
@@ -311,9 +326,13 @@ fn drawReviewControls(self: *Ui) void {
 
 fn drawGraphs(self: *Ui, player: *Player, telemetry: *TelemetrySession, position: ?f64) void {
     const display = c.ImGui_GetIO().*.DisplaySize;
-    const height = display.y * 0.45;
+    const height = if (self.graphs_fullscreen) display.y else display.y * 0.45;
     // Pinned to the bottom edge: always full width and following the window
-    // size, not only on first appearance.
+    // size, not only on first appearance. Fullscreen covers the whole window.
+    // Opaque when fullscreen so the covered windows do not show through.
+    if (self.graphs_fullscreen) c.ImGui_SetNextWindowBgAlpha(1);
+    if (self.focus_graphs) c.ImGui_SetNextWindowFocus();
+    self.focus_graphs = false;
     c.ImGui_SetNextWindowPos(.{ .x = 0, .y = display.y - height }, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowSize(.{ .x = display.x, .y = height }, c.ImGuiCond_Always);
     if (c.ImGui_Begin("Telemetry graphs", null, c.ImGuiWindowFlags_NoCollapse | c.ImGuiWindowFlags_NoResize | c.ImGuiWindowFlags_NoMove)) {

@@ -14,7 +14,7 @@ error_message: bool = false,
 
 fn initialSelection() [graphs.groups.len]bool {
     var result: [graphs.groups.len]bool = @splat(false);
-    result[@intFromEnum(graphs.Group.vibration)] = true;
+    for (graphs.default_selection) |group| result[@intFromEnum(group)] = true;
     return result;
 }
 
@@ -34,7 +34,7 @@ pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, 
         if (c.ImGui_BeginChild("Graph checkboxes", .{ .x = 0, .y = 145 * fontScale() }, 0, 0)) {
             for (graphs.groups, 0..) |group, i| {
                 const title = graphs.title(group);
-                if (std.mem.indexOf(u8, title, std.mem.sliceTo(&self.filter, 0)) == null) continue;
+                if (!graphs.matchesFilter(title, std.mem.sliceTo(&self.filter, 0))) continue;
                 const count = set.count(group);
                 c.ImGui_BeginDisabled(count == 0);
                 _ = c.ImGui_Checkbox(title, &self.selected[i]);
