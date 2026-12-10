@@ -43,7 +43,7 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Run the GLFW/OpenGL ImGui application").dependOn(&run.step);
 
     const test_step = b.step("test", "Test playback, arguments, telemetry and shortcuts");
-    for ([_][]const u8{ "src/args.zig", "src/playback.zig", "src/telemetry_tests.zig", "src/shortcuts.zig", "src/folder.zig", "src/sync_name.zig" }) |source| {
+    for ([_][]const u8{ "src/args.zig", "src/playback.zig", "src/telemetry_tests.zig", "src/shortcuts.zig", "src/folder.zig", "src/sync_name.zig", "src/export_tests.zig" }) |source| {
         const is_shortcuts = std.mem.eql(u8, source, "src/shortcuts.zig");
         // The shortcuts root @cImports GLFW and ImGui headers, which need libc.
         // The executable gets it transitively from the C++ cimgui artifact;
