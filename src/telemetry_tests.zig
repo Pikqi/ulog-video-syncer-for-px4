@@ -9,4 +9,5 @@ test {
     _ = @import("telemetry/plot.zig");
     _ = @import("telemetry/graphs.zig");
     _ = @import("telemetry/importers/px4_graphs.zig");
+    _ = @import("workspace.zig");
 }

@@ -9,35 +9,26 @@ const path_view = @import("path.zig");
 const summary = @import("summary.zig");
 const Ui = @This();
 
-log_path: [4096:0]u8 = @splat(0),
 topic_filter: [128:0]u8 = @splat(0),
 has_data: bool = false,
-log_source: LogSource = .{},
 /// Last drawn overlay size, used to resize the window on UI scale changes.
 overlay_size: c.ImVec2 = .{ .x = 0, .y = 0 },
 
-pub fn deinit(self: *Ui, allocator: std.mem.Allocator) void {
-    self.log_source.deinit(allocator);
-}
-pub fn setLogPath(self: *Ui, path: []const u8) void {
-    const len = @min(path.len, self.log_path.len - 1);
-    @memcpy(self.log_path[0..len], path[0..len]);
-    self.log_path[len] = 0;
-}
-
-fn drawLog(self: *Ui, session: *Session, io: std.Io) void {
+/// `source` and the editable `log_path` field are owned by the caller (the
+/// workspace); this view keeps only its own filter state.
+fn drawLog(self: *Ui, session: *Session, source: *LogSource, log_path: *[4096:0]u8, io: std.Io) void {
     c.ImGui_TextUnformatted("Native ULog (closed, stable logs; scanning blocks the UI)");
-    _ = c.ImGui_InputText("ULog path", &self.log_path, self.log_path.len, 0);
-    if (c.ImGui_Button("Inspect log")) _ = self.log_source.inspect(io, session.allocator, std.mem.sliceTo(&self.log_path, 0));
+    _ = c.ImGui_InputText("ULog path", log_path, log_path.len, 0);
+    if (c.ImGui_Button("Inspect log")) _ = source.inspect(io, session.allocator, std.mem.sliceTo(log_path, 0));
     var buffer: [1024]u8 = undefined;
-    if (self.log_source.active_path) |path| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Active single-log import: {s}", .{path}) catch "Active ULog (long path)") else c.ImGui_TextUnformatted("Active source: unloaded or not imported");
+    if (source.active_path) |path| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Active single-log import: {s}", .{path}) catch "Active ULog (long path)") else c.ImGui_TextUnformatted("Active source: unloaded or not imported");
     inline for (types.kinds) |kind| {
         if (@field(session, @tagName(kind))) |stream| {
             c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Loaded {s}: {d} samples", .{ @tagName(kind), stream.samples.len }) catch unreachable);
         }
     }
     if (c.ImGui_CollapsingHeader("ULog catalog and stream selection", 0)) {
-        if (self.log_source.catalog) |*catalog| {
+        if (source.catalog) |*catalog| {
             c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Inspected (pending): {s}", .{catalog.path}) catch "Inspected log (long path)");
             _ = c.ImGui_InputText("Topic name filter", &self.topic_filter, self.topic_filter.len, 0);
             _ = c.ImGui_Checkbox("Has data only", &self.has_data);
@@ -60,7 +51,7 @@ fn drawLog(self: *Ui, session: *Session, io: std.Io) void {
                 for (catalog.schemas.items) |schema| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "{s}", .{schema.definition}) catch "Definition too long to display");
             }
             inline for (types.kinds) |kind| {
-                const selected = &@field(self.log_source.selection, @tagName(kind));
+                const selected = &@field(source.selection, @tagName(kind));
                 const preview = if (selected.*) |id| std.fmt.bufPrintZ(&buffer, "Instance {d}", .{id}) catch unreachable else "None";
                 if (c.ImGui_BeginCombo(@tagName(kind) ++ " instance", preview, 0)) {
                     if (c.ImGui_SelectableEx("None", selected.* == null, 0, .{ .x = 0, .y = 0 })) selected.* = null;
@@ -72,7 +63,7 @@ fn drawLog(self: *Ui, session: *Session, io: std.Io) void {
                     c.ImGui_EndCombo();
                 }
             }
-            if (c.ImGui_Button("Import selected telemetry")) _ = self.log_source.importSelected(io, session);
+            if (c.ImGui_Button("Import selected telemetry")) _ = source.importSelected(io, session);
             for (catalog.warnings.items) |warning| c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Warning: {s}, byte {d}, {d} occurrences", .{ @tagName(warning.kind), warning.offset, warning.occurrences }) catch unreachable);
             if (catalog.suppressed_warnings > 0) c.ImGui_TextUnformatted("Additional warnings suppressed by storage limit");
             c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Containers I/M/P/Q/L/C/S/O: {d}/{d}/{d}/{d}/{d}/{d}/{d}/{d}; dropout total {d} ms (no timeline invalidation)", .{ catalog.counts['I'], catalog.counts['M'], catalog.counts['P'], catalog.counts['Q'], catalog.counts['L'], catalog.counts['C'], catalog.counts['S'], catalog.counts['O'], catalog.dropout_duration_ms }) catch unreachable);
@@ -80,13 +71,13 @@ fn drawLog(self: *Ui, session: *Session, io: std.Io) void {
     }
     if (c.ImGui_Button("Unload telemetry")) {
         inline for (types.kinds) |kind| session.unload(kind);
-        self.log_source.clearProvenance(session.allocator);
+        source.clearProvenance(session.allocator);
     }
-    c.ImGui_TextUnformatted(std.mem.sliceTo(&self.log_source.message, 0));
+    c.ImGui_TextUnformatted(std.mem.sliceTo(&source.message, 0));
 }
 
-pub fn drawControls(self: *Ui, session: *Session, io: std.Io) void {
-    self.drawLog(session, io);
+pub fn drawControls(self: *Ui, session: *Session, source: *LogSource, log_path: *[4096:0]u8, io: std.Io) void {
+    self.drawLog(session, source, log_path, io);
     const previous = session.offset_seconds;
     _ = c.ImGui_InputDoubleEx("Offset (s)", &session.offset_seconds, 0, 0, "%.3f", 0);
     if (!std.math.isFinite(session.offset_seconds)) session.offset_seconds = previous;

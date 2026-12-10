@@ -70,10 +70,7 @@ pub fn importSelected(self: *Source, io: std.Io, session: *Session) bool {
             return false;
         };
     } else {
-        session.deinit();
-        session.origin_us = graph_candidate.origin_us;
-        session.offset_seconds = 0;
-        session.revision +%= 1;
+        session.clearToOrigin(graph_candidate.origin_us);
     }
     candidate = .{};
     self.clearProvenance(session.allocator);

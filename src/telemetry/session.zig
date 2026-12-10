@@ -38,10 +38,6 @@ pub fn replace(self: *Session, comptime kind: types.Kind, stream: types.Stream(t
 
 /// Complete source-set transaction: null clears that old source. Caller retains
 /// ownership of every candidate on failure; no allocation occurs during commit.
-pub fn replaceAll(self: *Session, sticks: ?types.Stream(types.Sticks), airspeed: ?types.Stream(f32)) !void {
-    try self.replaceSources(.{ .sticks = sticks, .airspeed = airspeed });
-}
-
 pub fn replaceSources(self: *Session, sources: types.Sources) !void {
     var any = false;
     inline for (types.kinds) |kind| {
@@ -61,6 +57,15 @@ pub fn unload(self: *Session, comptime kind: types.Kind) void {
     if (destination.*) |*old| old.deinit(self.allocator);
     destination.* = null;
     self.sourcesChanged();
+}
+
+/// Graph-only import: drops every overlay stream and adopts the graphs' time
+/// origin. Like any source change it resets the offset.
+pub fn clearToOrigin(self: *Session, origin_us: u64) void {
+    self.deinit();
+    self.origin_us = origin_us;
+    self.offset_seconds = 0;
+    self.revision +%= 1;
 }
 
 fn sourcesChanged(self: *Session) void {
@@ -197,15 +202,28 @@ test "whole set replacement is atomic and absent candidate clears old source" {
     var sticks = try testStream(types.Sticks, s.allocator, "new", &.{.{ .timestamp_us = 100, .value = .{ .roll = 0, .pitch = 0, .yaw = 0, .throttle = 0 }, .valid = true }});
     var bad = try testStream(f32, s.allocator, "bad", &.{});
     defer bad.deinit(s.allocator);
-    try std.testing.expectError(error.NoSamples, s.replaceAll(sticks, bad));
+    try std.testing.expectError(error.NoSamples, s.replaceSources(.{ .sticks = sticks, .airspeed = bad }));
     try std.testing.expectEqual(@as(f64, 7), s.offset_seconds);
     try std.testing.expectEqual(@as(u64, 200), s.origin_us);
     try std.testing.expectEqualStrings("old", s.airspeed.?.path);
     try std.testing.expect(s.sticks == null);
-    try std.testing.expectError(error.NoSelectedStreams, s.replaceAll(null, null));
-    try s.replaceAll(sticks, null);
+    try std.testing.expectError(error.NoSelectedStreams, s.replaceSources(.{}));
+    try s.replaceSources(.{ .sticks = sticks });
     sticks = undefined;
     try std.testing.expect(s.airspeed == null);
     try std.testing.expectEqual(@as(u64, 100), s.origin_us);
     try std.testing.expectEqual(@as(f64, 0), s.offset_seconds);
+}
+
+test "graph-only reset drops streams, adopts the origin and resets offset" {
+    var s: Session = .{ .allocator = std.testing.allocator };
+    defer s.deinit();
+    try s.replace(.airspeed, try testStream(f32, s.allocator, "air", &.{.{ .timestamp_us = 200, .value = 3, .valid = true }}));
+    s.offset_seconds = 5;
+    const revision = s.revision;
+    s.clearToOrigin(1_000);
+    try std.testing.expect(s.airspeed == null);
+    try std.testing.expectEqual(@as(u64, 1_000), s.origin_us);
+    try std.testing.expectEqual(@as(f64, 0), s.offset_seconds);
+    try std.testing.expect(s.revision != revision);
 }

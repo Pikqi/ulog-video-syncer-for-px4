@@ -415,6 +415,7 @@ nonblocking, allowing video rendering and control on the main GL thread.
 ## Source layout
 
 - `src/main.zig`: window, context, backend lifecycle, and frame loop
+- `src/workspace.zig`: non-UI state (session, log source, folder, loaded video), startup and filename-sync rules, with unit tests
 - `src/ui.zig`: UI state and widgets
 - `src/player.zig`: mpv lifecycle, playback state, commands, and rendering
 - `src/args.zig`: CLI options and argument parsing, with unit tests

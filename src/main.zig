@@ -5,8 +5,7 @@ const Ui = @import("ui.zig");
 const Player = @import("player.zig");
 const Shortcuts = @import("shortcuts.zig");
 const Args = @import("args.zig").Args;
-const TelemetrySession = @import("telemetry/session.zig");
-const Folder = @import("folder.zig");
+const Workspace = @import("workspace.zig");
 
 fn glfwError(code: c_int, description: [*c]const u8) callconv(.c) void {
     std.log.err("GLFW ({d}): {s}", .{ code, if (description != null) std.mem.span(description) else "unknown error" });
@@ -21,29 +20,15 @@ pub fn main(init: std.process.Init) !void {
         return err;
     };
 
-    var folder: Folder = .{};
-    defer folder.deinit(init.gpa);
-    var video_path = options.path;
-    // An explicit --ulog wins over folder discovery and a positional .ulg
-    // file, matching the folder-mode override rule.
-    var startup_log = options.ulog;
-    var startup_log_explicit = options.ulog != null;
-    if (options.path) |path| {
-        const stat = try std.Io.Dir.cwd().statFile(init.io, path, .{});
-        if (stat.kind == .directory) {
-            folder = try Folder.scan(init.io, init.gpa, path);
-            video_path = folder.videos.current();
-        } else if (Folder.isUlogPath(path)) {
-            // A positional ULog is a log, never a video; browsing without a
-            // video is a supported mode.
-            video_path = null;
-            if (startup_log == null) {
-                startup_log = path;
-                startup_log_explicit = true;
-            } else std.log.info("Positional ULog '{s}' ignored; --ulog takes precedence", .{path});
-        }
-        if (options.start_seconds != null and video_path == null) return error.NoVideoForStartupSeek;
-    }
+    // Telemetry, folder and filename-sync state resolve before any window
+    // exists; the strict startup import fails here without opening one.
+    var workspace = Workspace.init(init.gpa, init.io);
+    defer workspace.deinit();
+    workspace.startup(options) catch |err| {
+        if (err == error.ULogStartupImportFailed) std.log.err("{s}", .{std.mem.sliceTo(&workspace.log_source.message, 0)});
+        return err;
+    };
+    const startup_video = workspace.videoPath() != null;
 
     _ = c.glfwSetErrorCallback(glfwError);
     if (c.glfwInit() == c.GLFW_FALSE) return error.GlfwInitializationFailed;
@@ -84,31 +69,12 @@ pub fn main(init: std.process.Init) !void {
         }});
     }
     var ui: Ui = .{};
-    defer ui.telemetry.deinit(init.gpa);
     // Capture the pristine style (after startup setup) for UI scaling.
     ui.initStyle();
-    var telemetry: TelemetrySession = .{ .allocator = init.gpa };
-    defer telemetry.deinit();
-    if (options.ulog) |path| ui.setPinnedLog(path);
-    if (startup_log) |path| {
-        // Explicit startup imports (--ulog or a positional .ulg file) remain strict.
-        ui.telemetry.setLogPath(path);
-        if (!ui.telemetry.log_source.inspect(init.io, init.gpa, path) or !ui.telemetry.log_source.importSelected(init.io, &telemetry)) {
-            std.log.err("{s}", .{std.mem.sliceTo(&ui.telemetry.log_source.message, 0)});
-            return error.ULogStartupImportFailed;
-        }
+    if (workspace.videoPath()) |path| {
+        ui.setPath(path);
+        player.load(path);
     }
-    // A sync suffix in the video name may import its ULog and set the offset.
-    if (video_path) |path| ui.openVideo(&player, &telemetry, init.io, &folder, path);
-    if (ui.name_message[0] != 0) std.log.info("{s}", .{std.mem.sliceTo(&ui.name_message, 0)});
-    if (ui.telemetry.log_source.active_path == null) if (folder.logs.current()) |path| {
-        // Folder browsing allows skipping an unsupported/broken first log
-        // using the arrows.
-        ui.telemetry.setLogPath(path);
-        if (!ui.telemetry.log_source.inspect(init.io, init.gpa, path) or !ui.telemetry.log_source.importSelected(init.io, &telemetry)) {
-            std.log.err("{s}", .{std.mem.sliceTo(&ui.telemetry.log_source.message, 0)});
-        }
-    };
     var frames: usize = 0;
     var startup_seek = options.start_seconds;
     const smoke_start = c.glfwGetTime();
@@ -140,7 +106,7 @@ pub fn main(init: std.process.Init) !void {
         c.cImGui_ImplOpenGL3_NewFrame();
         c.cImGui_ImplGlfw_NewFrame();
         c.ImGui_NewFrame();
-        if (ui.draw(&player, &telemetry, init.io, &folder)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
+        if (ui.draw(&player, &workspace)) c.glfwSetWindowShouldClose(window, c.GLFW_TRUE);
         // WantTextInput is true only while an ImGui text field is active;
         // shortcuts stay responsive while ImGui windows merely hold focus.
         shortcuts.dispatch(&player, &ui, io.*.WantTextInput);
@@ -152,7 +118,7 @@ pub fn main(init: std.process.Init) !void {
         c.glfwSwapBuffers(window);
         c.mpv_render_context_report_swap(player.renderer);
         frames += 1;
-        if (options.smoke_test and frames >= 60 and (video_path == null or player.rendered_frames >= 10)) break;
+        if (options.smoke_test and frames >= 60 and (!startup_video or player.rendered_frames >= 10)) break;
     }
     if (options.smoke_test) std.log.info("Smoke test rendered {d} UI frames, {d} video frames; shutting down", .{ frames, player.rendered_frames });
 }

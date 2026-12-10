@@ -8,21 +8,13 @@ const types = @import("telemetry/types.zig");
 const TelemetryUi = @import("telemetry/ui.zig");
 const Folder = @import("folder.zig");
 const GraphUi = @import("telemetry/graphs_ui.zig");
-const Graphs = @import("telemetry/graphs.zig");
 const Shortcuts = @import("shortcuts.zig");
-const sync_name = @import("sync_name.zig");
+const Workspace = @import("workspace.zig");
 
-path: [4096:0]u8 = @splat(0),
-/// The video handed to mpv (unlike the editable path field), kept in step
-/// with sync renames.
-video_path: [4096:0]u8 = @splat(0),
-/// The --ulog path. While it is the active log, a video filename's ULog never
-/// replaces it; the filename's offset applies only when the stems match.
-pinned_log: [4096:0]u8 = @splat(0),
+/// The editable video path field; `Workspace.video_path` is the loaded video.
+path: Workspace.PathBuffer = @splat(0),
 /// Set by the Ctrl+S shortcut; the rename runs at the start of the next draw.
 save_name_requested: bool = false,
-/// Result of the last filename load or sync rename.
-name_message: [1024:0]u8 = @splat(0),
 seek_preview: f32 = 0,
 dragging: bool = false,
 telemetry: TelemetryUi = .{},
@@ -56,144 +48,34 @@ pub const scale_max: f32 = 3.0;
 pub const scale_step: f32 = 0.25;
 
 pub fn setPath(self: *Ui, path: []const u8) void {
-    storePath(&self.path, path);
+    Workspace.storePath(&self.path, path);
 }
 
-/// Copies a path into a fixed buffer, truncating; the source may alias it.
-fn storePath(buffer: *[4096:0]u8, path: []const u8) void {
-    const len = @min(path.len, buffer.len - 1);
-    std.mem.copyForwards(u8, buffer[0..len], path[0..len]);
-    buffer[len] = 0;
-}
-
-pub fn setPinnedLog(self: *Ui, path: []const u8) void {
-    storePath(&self.pinned_log, path);
-}
-
-fn setNameMessage(self: *Ui, comptime format: []const u8, args: anytype) void {
-    _ = std.fmt.bufPrintZ(&self.name_message, format, args) catch {
-        const truncated = "(message truncated)";
-        @memcpy(self.name_message[0..truncated.len], truncated);
-        self.name_message[truncated.len] = 0;
-    };
-}
-
-/// Every video load goes through here: it records the active path, starts
-/// mpv and applies a sync suffix (ULog and offset) found in the file name.
-pub fn openVideo(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle: std.Io, folder: *Folder, path: []const u8) void {
-    if (path.len == 0) return;
-    storePath(&self.video_path, path);
-    storePath(&self.path, path);
+/// Every video load from the UI: the workspace records it and applies its
+/// filename sync, then mpv loads it and the path field follows.
+pub fn openVideo(self: *Ui, player: *Player, workspace: *Workspace, path: []const u8) void {
+    if (!workspace.openVideo(path)) return;
+    const video = workspace.videoPath().?;
+    self.setPath(video);
     self.dragging = false;
-    const video = std.mem.sliceTo(&self.video_path, 0);
     player.load(video);
-    self.applyFilenameSync(telemetry, io_handle, folder, video);
 }
 
-/// Imports the ULog named by the video's sync suffix (unless it is already
-/// active or --ulog is pinned) and then sets the encoded offset. Any failure
-/// keeps the current telemetry and offset and only reports a message.
-fn applyFilenameSync(self: *Ui, telemetry: *TelemetrySession, io_handle: std.Io, folder: *Folder, video: []const u8) void {
-    self.name_message[0] = 0;
-    const parsed = sync_name.parse(video) orelse return;
-    const source = &self.telemetry.log_source;
-    const active_matches = if (source.active_path) |active| std.mem.eql(u8, sync_name.ulogStem(active), parsed.ulog_stem) else false;
-    if (!active_matches) {
-        if (self.pinnedLogActive()) {
-            self.setNameMessage("Filename names ULog '{s}', but --ulog takes precedence; filename offset not applied", .{parsed.ulog_stem});
-            return;
-        }
-        var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const log = findFilenameLog(io_handle, folder, video, parsed.ulog_stem, &buffer) orelse {
-            self.setNameMessage("Filename names ULog '{s}.ulg', not found next to the video or in the folder; offset not applied", .{parsed.ulog_stem});
-            return;
-        };
-        self.telemetry.setLogPath(log);
-        if (!source.inspect(io_handle, telemetry.allocator, log) or !source.importSelected(io_handle, telemetry)) {
-            self.setNameMessage("Filename ULog '{s}' could not be imported; offset not applied: {s}", .{ log, std.mem.sliceTo(&source.message, 0) });
-            return;
-        }
-        for (folder.logs.paths.items, 0..) |path, i| {
-            if (std.mem.eql(u8, path, log)) folder.logs.index = i;
-        }
-    }
-    // Set after any import, which resets the offset to zero.
-    telemetry.offset_seconds = parsed.offsetSeconds();
-    self.setNameMessage("From filename: ULog '{s}', offset {d:.3} s", .{ parsed.ulog_stem, telemetry.offset_seconds });
-}
-
-fn pinnedLogActive(self: *const Ui) bool {
-    const pinned = std.mem.sliceTo(&self.pinned_log, 0);
-    const active = self.telemetry.log_source.active_path orelse return false;
-    return pinned.len > 0 and std.mem.eql(u8, active, pinned);
-}
-
-/// `<stem>.ulg` beside the video first, then any scanned folder log with that stem.
-fn findFilenameLog(io_handle: std.Io, folder: *const Folder, video: []const u8, stem: []const u8, buffer: []u8) ?[]const u8 {
-    const dir = std.fs.path.dirname(video) orelse ".";
-    if (std.fmt.bufPrint(buffer, "{s}/{s}.ulg", .{ dir, stem })) |candidate| {
-        if (std.Io.Dir.cwd().statFile(io_handle, candidate, .{})) |stat| {
-            if (stat.kind == .file) return candidate;
-        } else |_| {}
-    } else |_| {}
-    for (folder.logs.paths.items) |path| {
-        if (std.mem.eql(u8, sync_name.ulogStem(path), stem)) return path;
-    }
-    return null;
-}
-
-/// Shortcut handler: the rename needs the player, session and folder, so it
-/// runs at the start of the next draw.
+/// Shortcut handler: the rename needs the player and workspace, so it runs at
+/// the start of the next draw.
 pub fn requestSaveSyncName(self: *Ui) void {
     self.save_name_requested = true;
 }
 
-/// The new file name for the loaded video, or null with the reason.
-fn syncName(self: *const Ui, player: *const Player, telemetry: *const TelemetrySession, buffer: []u8) union(enum) { name: []const u8, unavailable: []const u8 } {
-    const video = std.mem.sliceTo(&self.video_path, 0);
-    if (!player.loaded or video.len == 0) return .{ .unavailable = "Load a video to save the offset in its file name" };
-    const log = self.telemetry.log_source.active_path orelse return .{ .unavailable = "Import a ULog to save the offset in the video file name" };
-    const name = sync_name.encode(buffer, video, sync_name.ulogStem(log), telemetry.offset_seconds) catch |err| return .{ .unavailable = switch (err) {
-        error.InvalidUlogStem => "This ULog name cannot be encoded (empty, contains '__', or starts/ends with '_')",
-        error.InvalidOffset => "The offset is out of range for a file name",
-        error.NoSpaceLeft => "The new file name would be too long",
-    } };
-    if (std.mem.eql(u8, name, std.fs.path.basename(video))) return .{ .unavailable = "The video file name already holds this ULog and offset" };
-    return .{ .name = name };
+fn saveSyncName(self: *Ui, player: *const Player, workspace: *Workspace) void {
+    if (workspace.saveSyncName(player.loaded)) self.setPath(workspace.videoPath().?);
 }
 
-/// Renames the loaded video so its name encodes the active ULog and offset.
-/// Never overwrites; mpv keeps playing the open file, and the stored paths
-/// (path field, active video, folder snapshot) follow the new name.
-fn saveSyncName(self: *Ui, player: *const Player, telemetry: *const TelemetrySession, io_handle: std.Io, folder: *Folder) void {
-    var name_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const name = switch (self.syncName(player, telemetry, &name_buffer)) {
-        .name => |name| name,
-        .unavailable => |reason| return self.setNameMessage("Not renamed: {s}", .{reason}),
-    };
-    const video = std.mem.sliceTo(&self.video_path, 0);
-    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const new_path = std.fmt.bufPrint(&path_buffer, "{s}{s}", .{ video[0 .. video.len - std.fs.path.basename(video).len], name }) catch
-        return self.setNameMessage("Not renamed: the new path would be too long", .{});
-    const cwd = std.Io.Dir.cwd();
-    cwd.renamePreserve(video, cwd, new_path, io_handle) catch |err| return switch (err) {
-        error.PathAlreadyExists => self.setNameMessage("Not renamed: '{s}' already exists", .{name}),
-        else => self.setNameMessage("Not renamed ({s}): {s}", .{ @errorName(err), video }),
-    };
-    // Compare against the old path before the stored copy is overwritten.
-    const folder_error: ?anyerror = if (folder.videos.renameEntry(telemetry.allocator, video, new_path)) |_| null else |err| err;
-    storePath(&self.video_path, new_path);
-    storePath(&self.path, new_path);
-    if (folder_error) |err| {
-        self.setNameMessage("Renamed video to '{s}', but the folder list could not be updated ({s})", .{ name, @errorName(err) });
-    } else self.setNameMessage("Renamed video to '{s}'", .{name});
-}
-
-fn drawSyncName(self: *Ui, player: *const Player, telemetry: *const TelemetrySession, io_handle: std.Io, folder: *Folder) void {
+fn drawSyncName(self: *Ui, player: *const Player, workspace: *Workspace) void {
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const result = self.syncName(player, telemetry, &buffer);
+    const result = workspace.syncName(player.loaded, &buffer);
     c.ImGui_BeginDisabled(result != .name);
-    if (c.ImGui_Button("Save offset to video file name (Ctrl+S)")) self.saveSyncName(player, telemetry, io_handle, folder);
+    if (c.ImGui_Button("Save offset to video file name (Ctrl+S)")) self.saveSyncName(player, workspace);
     c.ImGui_EndDisabled();
     var line: [std.Io.Dir.max_path_bytes + 32]u8 = undefined;
     const text: [:0]const u8 = switch (result) {
@@ -201,11 +83,11 @@ fn drawSyncName(self: *Ui, player: *const Player, telemetry: *const TelemetrySes
         .unavailable => |reason| std.fmt.bufPrintZ(&line, "{s}", .{reason}) catch "Unavailable",
     };
     c.ImGui_TextDisabled("%s", text.ptr);
-    self.drawNameMessage();
+    drawNameMessage(workspace);
 }
 
-fn drawNameMessage(self: *const Ui) void {
-    if (self.name_message[0] != 0) c.ImGui_TextWrapped("%s", @as([*:0]const u8, &self.name_message));
+fn drawNameMessage(workspace: *const Workspace) void {
+    if (workspace.message[0] != 0) c.ImGui_TextWrapped("%s", @as([*:0]const u8, &workspace.message));
 }
 pub fn toggleGraphs(self: *Ui) void {
     self.show_graphs = !self.show_graphs;
@@ -283,12 +165,12 @@ fn pixelFloor(pristine: f32, scaled: f32) f32 {
 
 /// Keeps the review timeline in sync with the active telemetry. Source changes
 /// reset the position, mirroring the offset reset on source changes.
-fn refreshReview(self: *Ui, telemetry: *const TelemetrySession) void {
+fn refreshReview(self: *Ui, telemetry: *const TelemetrySession, graphs_end_us: u64) void {
     if (self.review_revision != telemetry.revision) {
         self.review_revision = telemetry.revision;
         self.review_position = 0;
     }
-    const end = @max(telemetry.endUs() orelse 0, self.telemetry.log_source.graphs.end_us);
+    const end = @max(telemetry.endUs() orelse 0, graphs_end_us);
     self.review_duration = if (end > telemetry.origin_us)
         @as(f64, @floatFromInt(end - telemetry.origin_us)) / 1_000_000
     else
@@ -314,13 +196,15 @@ pub fn nudgeReview(self: *Ui, delta: f64) void {
 }
 
 /// Returns true when the user requests application shutdown.
-pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle: std.Io, folder: *Folder) bool {
+pub fn draw(self: *Ui, player: *Player, workspace: *Workspace) bool {
     var quit = false;
+    const telemetry = &workspace.session;
+    const folder = &workspace.folder;
     if (self.save_name_requested) {
         self.save_name_requested = false;
-        self.saveSyncName(player, telemetry, io_handle, folder);
+        self.saveSyncName(player, workspace);
     }
-    self.refreshReview(telemetry);
+    self.refreshReview(telemetry, workspace.log_source.graphs.end_us);
     const scale = self.ui_scale;
     const display = c.ImGui_GetIO().*.DisplaySize;
     // Default layout: the controls and overlay windows start above the pinned
@@ -341,15 +225,15 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
             if (c.ImGui_BeginTabItem("Playback", null, 0)) {
                 if (folder.path != null) {
                     if (drawFileArrows("Videos", "##videos", &folder.videos, player.loading)) |video| {
-                        self.openVideo(player, telemetry, io_handle, folder, video);
+                        self.openVideo(player, workspace, video);
                     }
                     c.ImGui_Separator();
                 }
                 _ = c.ImGui_InputText("Video path", &self.path, self.path.len, 0);
                 c.ImGui_BeginDisabled(player.loading);
-                if (c.ImGui_Button("Open")) self.openVideo(player, telemetry, io_handle, folder, std.mem.sliceTo(&self.path, 0));
+                if (c.ImGui_Button("Open")) self.openVideo(player, workspace, std.mem.sliceTo(&self.path, 0));
                 c.ImGui_EndDisabled();
-                self.drawNameMessage();
+                drawNameMessage(workspace);
                 c.ImGui_Separator();
                 if (player.loaded) {
                     self.drawVideoControls(player);
@@ -365,17 +249,12 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
             }
             if (c.ImGui_BeginTabItem("Telemetry", null, 0)) {
                 if (folder.path != null) {
-                    if (drawFileArrows("ULogs", "##logs", &folder.logs, false)) |log| {
-                        self.telemetry.setLogPath(log);
-                        if (self.telemetry.log_source.inspect(io_handle, telemetry.allocator, log)) {
-                            _ = self.telemetry.log_source.importSelected(io_handle, telemetry);
-                        }
-                    }
+                    if (drawFileArrows("ULogs", "##logs", &folder.logs, false)) |log| _ = workspace.importLog(log);
                     c.ImGui_Separator();
                 }
-                self.telemetry.drawControls(telemetry, io_handle);
+                self.telemetry.drawControls(telemetry, &workspace.log_source, &workspace.log_path, workspace.io);
                 c.ImGui_Separator();
-                self.drawSyncName(player, telemetry, io_handle, folder);
+                self.drawSyncName(player, workspace);
                 c.ImGui_EndTabItem();
             }
             if (c.ImGui_BeginTabItem("Display", null, 0)) {
@@ -393,7 +272,7 @@ pub fn draw(self: *Ui, player: *Player, telemetry: *TelemetrySession, io_handle:
     const position = self.activePosition(player);
     self.telemetry.drawOverlay(telemetry, telemetry.snapshot(position), self.window_scale_ratio);
     self.window_scale_ratio = 1;
-    if (self.show_graphs) self.drawGraphs(player, telemetry, position);
+    if (self.show_graphs) self.drawGraphs(player, workspace, position);
     self.drawHelp();
     return quit;
 }
@@ -487,7 +366,8 @@ fn drawReviewControls(self: *Ui) void {
     c.ImGui_TextUnformatted("Arrow keys and graph click/drag also move this position");
 }
 
-fn drawGraphs(self: *Ui, player: *Player, telemetry: *TelemetrySession, position: ?f64) void {
+fn drawGraphs(self: *Ui, player: *Player, workspace: *Workspace, position: ?f64) void {
+    const telemetry = &workspace.session;
     const display = c.ImGui_GetIO().*.DisplaySize;
     const height = if (self.graphs_fullscreen) display.y else display.y * 0.45;
     // Pinned to the bottom edge: always full width and following the window
@@ -499,7 +379,7 @@ fn drawGraphs(self: *Ui, player: *Player, telemetry: *TelemetrySession, position
     c.ImGui_SetNextWindowPos(.{ .x = 0, .y = display.y - height }, c.ImGuiCond_Always);
     c.ImGui_SetNextWindowSize(.{ .x = display.x, .y = height }, c.ImGuiCond_Always);
     if (c.ImGui_Begin("Telemetry graphs", null, c.ImGuiWindowFlags_NoCollapse | c.ImGuiWindowFlags_NoResize | c.ImGuiWindowFlags_NoMove)) {
-        const source = &self.telemetry.log_source;
+        const source = &workspace.log_source;
         const cursor = if (position) |p| p + telemetry.offset_seconds else null;
         if (self.graphs.render(&source.graphs, telemetry.allocator, source.graph_revision, telemetry.origin_us, cursor, player.loaded)) |t| {
             const target = t - telemetry.offset_seconds;
@@ -542,18 +422,17 @@ fn testStream(comptime T: type, allocator: std.mem.Allocator, path: []const u8, 
 test "review cursor tracks telemetry ranges, clamps and resets on source change" {
     const a = std.testing.allocator;
     var ui: Ui = .{};
-    defer ui.telemetry.deinit(a);
     var session: TelemetrySession = .{ .allocator = a };
     defer session.deinit();
 
-    ui.refreshReview(&session);
+    ui.refreshReview(&session, 0);
     try std.testing.expectEqual(@as(f64, 0), ui.review_duration);
 
     try session.replace(.airspeed, try testStream(f32, a, "air", &.{
         .{ .timestamp_us = 1_000_000, .value = 4, .valid = true },
         .{ .timestamp_us = 4_000_000, .value = 5, .valid = true },
     }));
-    ui.refreshReview(&session);
+    ui.refreshReview(&session, 0);
     try std.testing.expectEqual(@as(f64, 3), ui.review_duration);
 
     ui.nudgeReview(10);
@@ -563,17 +442,14 @@ test "review cursor tracks telemetry ranges, clamps and resets on source change"
     ui.seekReview(std.math.nan(f64));
     try std.testing.expectEqual(@as(f64, 0), ui.review_position);
 
-    var graphs_set: Graphs.Set = .{};
-    try graphs_set.series.append(a, .{ .group = .vibration, .label = try a.dupeZ(u8, "vib") });
-    graphs_set.end_us = 6_000_000;
-    ui.telemetry.log_source.graphs = graphs_set;
-    ui.refreshReview(&session);
+    // Graph-only series extend the range past the overlay streams.
+    ui.refreshReview(&session, 6_000_000);
     try std.testing.expectEqual(@as(f64, 5), ui.review_duration);
     ui.seekReview(4);
     try std.testing.expectEqual(@as(f64, 4), ui.review_position);
 
     try session.replace(.airspeed, try testStream(f32, a, "air", &.{.{ .timestamp_us = 1_000_000, .value = 4, .valid = true }}));
-    ui.refreshReview(&session);
+    ui.refreshReview(&session, 6_000_000);
     try std.testing.expectEqual(@as(f64, 0), ui.review_position);
     try std.testing.expectEqual(@as(f64, 5), ui.review_duration);
 }
