@@ -11,14 +11,20 @@ fn glfwError(code: c_int, description: [*c]const u8) callconv(.c) void {
     std.log.err("GLFW ({d}): {s}", .{ code, if (description != null) std.mem.span(description) else "unknown error" });
 }
 
-pub fn main(init: std.process.Init) !void {
+const usage =
+    \\Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path] [--] [video-folder-or-log-path]
+    \\       ulog_syncer --export out.mp4 [--offset seconds] [--from seconds] [--to seconds] [--ulog path] [--] video
+;
+
+pub fn main(init: std.process.Init) !u8 {
     // A bounded run exercises real rendering and orderly shutdown without
     // requiring UI automation or screenshots.
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const options = Args.parse(args[1..]) catch |err| {
-        std.log.err("Usage: ulog_syncer [--smoke-test] [--start seconds] [--ulog path] [--] [video-folder-or-log-path]", .{});
+        std.log.err(usage, .{});
         return err;
     };
+    if (options.export_path != null) return error.ExportNotImplemented;
 
     // Telemetry, folder and filename-sync state resolve before any window
     // exists; the strict startup import fails here without opening one.
@@ -121,4 +127,5 @@ pub fn main(init: std.process.Init) !void {
         if (options.smoke_test and frames >= 60 and (!startup_video or player.rendered_frames >= 10)) break;
     }
     if (options.smoke_test) std.log.info("Smoke test rendered {d} UI frames, {d} video frames; shutting down", .{ frames, player.rendered_frames });
+    return 0;
 }
