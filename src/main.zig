@@ -89,20 +89,26 @@ pub fn main(init: std.process.Init) !void {
     ui.initStyle();
     var telemetry: TelemetrySession = .{ .allocator = init.gpa };
     defer telemetry.deinit();
-    if (startup_log orelse folder.logs.current()) |path| {
+    if (options.ulog) |path| ui.setPinnedLog(path);
+    if (startup_log) |path| {
+        // Explicit startup imports (--ulog or a positional .ulg file) remain strict.
         ui.telemetry.setLogPath(path);
         if (!ui.telemetry.log_source.inspect(init.io, init.gpa, path) or !ui.telemetry.log_source.importSelected(init.io, &telemetry)) {
             std.log.err("{s}", .{std.mem.sliceTo(&ui.telemetry.log_source.message, 0)});
-            // Explicit startup imports (--ulog or a positional .ulg file) remain
-            // strict. Folder browsing allows skipping an unsupported/broken
-            // first log using the arrows.
-            if (startup_log_explicit) return error.ULogStartupImportFailed;
+            return error.ULogStartupImportFailed;
         }
     }
-    if (video_path) |path| {
-        ui.setPath(path);
-        player.load(try init.arena.allocator().dupeZ(u8, path));
-    }
+    // A sync suffix in the video name may import its ULog and set the offset.
+    if (video_path) |path| ui.openVideo(&player, &telemetry, init.io, &folder, path);
+    if (ui.name_message[0] != 0) std.log.info("{s}", .{std.mem.sliceTo(&ui.name_message, 0)});
+    if (ui.telemetry.log_source.active_path == null) if (folder.logs.current()) |path| {
+        // Folder browsing allows skipping an unsupported/broken first log
+        // using the arrows.
+        ui.telemetry.setLogPath(path);
+        if (!ui.telemetry.log_source.inspect(init.io, init.gpa, path) or !ui.telemetry.log_source.importSelected(init.io, &telemetry)) {
+            std.log.err("{s}", .{std.mem.sliceTo(&ui.telemetry.log_source.message, 0)});
+        }
+    };
     var frames: usize = 0;
     var startup_seek = options.start_seconds;
     const smoke_start = c.glfwGetTime();

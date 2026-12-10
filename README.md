@@ -130,6 +130,36 @@ extension). It is imported like an explicit `--ulog` — startup also fails when
 that import fails — and is never handed to the video player; an explicit
 `--ulog` takes precedence over it.
 
+### Saving and loading the offset in the video file name
+
+Once the offset is found, **Save offset to video file name** (in the
+**Telemetry** tab, below the offset controls) or Ctrl+S renames the loaded
+video so its name records the active ULog and the offset:
+
+```
+<original video stem>__<ulog stem>__off<+|-><seconds, 3 decimals>s<ext>
+PXL_20260427_132735069__log_14_2026-4-27-15-30-16__off+12.345s.mp4
+```
+
+The rename happens only on that explicit action and never overwrites an
+existing file. A name that already carries such a suffix has it replaced, not
+appended to. The offset is stored rounded to milliseconds. The playing file
+stays open in mpv; the path field and the folder's **Videos** list follow the
+new name, so stepping through videos keeps working. A ULog whose name is
+empty, contains `__`, or starts or ends with `_` cannot be encoded; the button
+is disabled with the reason shown beneath it, and the result of each rename is
+shown under the button.
+
+Every video load (startup path, folder arrows, **Open**) parses the name. With
+a well-formed suffix, `<ulog stem>.ulg` is looked up next to the video, then
+among the scanned folder's logs, and imported under the usual strict
+instance-0 rules (skipped when a log with that stem is already active); the
+encoded offset is then applied. While the log given by `--ulog` is active it
+always wins: the filename's offset applies only when its ULog stem matches. A
+missing or failing ULog keeps the current telemetry and offset; the reason is
+shown in the **Playback** tab and logged at startup. Names without a valid
+suffix load exactly as before.
+
 ### Browsing without a video
 
 A video is optional. Opened without one — `--ulog`, a positional `.ulg`, or a
@@ -155,7 +185,8 @@ change the selection.
 Space toggles playback; Left/Right seek 5 s; Shift+Left/Right seek 30 s; Home
 seeks to the start; G toggles the graphs panel; F toggles it fullscreen (the
 panel, normally pinned to the bottom 45% of the window, fills the whole window
-until F is pressed again). Without a loaded video the seek
+until F is pressed again); Ctrl+S saves the ULog and offset into the video
+file name. Without a loaded video the seek
 keys move the telemetry review position instead. Shortcuts work even while an
 ImGui window holds keyboard focus; they are suppressed only while typing in a
 text input field. Press `?` (Shift+/) to show or hide the in-app shortcut list,
@@ -346,6 +377,10 @@ after 15 seconds; it checks lifecycle, not pixels or interactions.
   Home seeks to the beginning; `[` and `]` change playback speed; `-` and
   `+`/`=` scale the whole UI and `0` resets it; G toggles the graphs panel
   and F toggles it fullscreen (F again restores the bottom 45% layout).
+- With a video and ULog loaded and a nonzero offset, Ctrl+S renames the video
+  to `<stem>__<ulog stem>__off<±s.mmm>s<ext>`; pressing it again reports that
+  the name is current. Reopening the renamed file (or stepping back to it in
+  a folder) imports that ULog and restores the offset.
   Without a loaded video, the seek keys move the telemetry review position
   instead, and the disabled video controls are replaced by the telemetry
   scrubber. Shortcuts respond even while an ImGui window holds keyboard
@@ -395,6 +430,7 @@ nonblocking, allowing video rendering and control on the main GL thread.
 - `src/telemetry/lookup.zig`: checked time conversion and binary-search queries
 - `src/telemetry/session.zig`: source ownership, transactional reloads and offset
 - `src/telemetry/ui.zig`: ULog import/offset controls and seven-indicator overlay
+- `src/sync_name.zig`: video file-name encoding/parsing of the ULog and offset, with unit tests
 - `src/telemetry_tests.zig`: headless unit-test root
 
 ### Adding another data format

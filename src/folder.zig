@@ -21,6 +21,24 @@ pub const Files = struct {
         return self.current();
     }
 
+    /// Replaces `old` by `new` after a rename on disk, keeping the list sorted
+    /// and the cursor on the same file. Returns false when `old` is not listed.
+    pub fn renameEntry(self: *Files, a: std.mem.Allocator, old: []const u8, new: []const u8) !bool {
+        for (self.paths.items) |*entry| {
+            if (!std.mem.eql(u8, entry.*, old)) continue;
+            const owned = try a.dupeZ(u8, new);
+            a.free(entry.*);
+            entry.* = owned;
+            const current_entry = self.paths.items[self.index].ptr;
+            std.mem.sort([:0]const u8, self.paths.items, {}, lessThan);
+            for (self.paths.items, 0..) |path, i| {
+                if (path.ptr == current_entry) self.index = i;
+            }
+            return true;
+        }
+        return false;
+    }
+
     fn deinit(self: *Files, a: std.mem.Allocator) void {
         for (self.paths.items) |p| a.free(p);
         self.paths.deinit(a);
@@ -117,6 +135,23 @@ test "empty and single-file lists cycle safely" {
     defer files.paths.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("only.mp4", files.step(true).?);
     try std.testing.expectEqualStrings("only.mp4", files.step(false).?);
+}
+
+test "renamed entries stay sorted and keep the cursor on the same file" {
+    const a = std.testing.allocator;
+    var files: Files = .{};
+    defer files.deinit(a);
+    for ([_][]const u8{ "/v/a.mp4", "/v/b.mp4", "/v/c.mp4" }) |path| try files.paths.append(a, try a.dupeZ(u8, path));
+    files.index = 0;
+    try std.testing.expect(try files.renameEntry(a, "/v/a.mp4", "/v/d__log__off+1.000s.mp4"));
+    try std.testing.expectEqualStrings("/v/d__log__off+1.000s.mp4", files.current().?);
+    try std.testing.expectEqual(@as(usize, 2), files.index);
+    try std.testing.expectEqualStrings("/v/b.mp4", files.step(true).?);
+    // Renaming another entry keeps the cursor on the current file.
+    try std.testing.expect(try files.renameEntry(a, "/v/c.mp4", "/v/0.mp4"));
+    try std.testing.expectEqualStrings("/v/b.mp4", files.current().?);
+    try std.testing.expectEqualStrings("/v/0.mp4", files.paths.items[0]);
+    try std.testing.expect(!try files.renameEntry(a, "/v/missing.mp4", "/v/x.mp4"));
 }
 
 test "ulog path detection is case-insensitive and extension-based" {

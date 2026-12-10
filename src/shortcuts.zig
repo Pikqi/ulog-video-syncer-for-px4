@@ -38,6 +38,7 @@ const bindings = [_]Binding{
     .{ .key = c.GLFW_KEY_LEFT, .modifiers = c.GLFW_MOD_ALT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekBackwardFine) } },
     .{ .key = c.GLFW_KEY_RIGHT, .modifiers = c.GLFW_MOD_ALT, .repeat = true, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekForwardFine) } },
     .{ .key = c.GLFW_KEY_HOME, .handler = .{ .target = .SEEK, .fun = @ptrCast(&seekStart) }, .help = "Home: seek to the start" },
+    .{ .key = c.GLFW_KEY_S, .modifiers = c.GLFW_MOD_CONTROL, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.requestSaveSyncName) }, .help = "Ctrl+S: rename the video to encode the ULog and offset" },
     .{ .key = c.GLFW_KEY_MINUS, .repeat = true, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleDown) }, .help = "- and + / =: shrink and grow the whole UI" },
     .{ .key = c.GLFW_KEY_EQUAL, .repeat = true, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleUp) } },
     .{ .key = c.GLFW_KEY_EQUAL, .modifiers = c.GLFW_MOD_SHIFT, .repeat = true, .handler = .{ .target = .UI, .fun = @ptrCast(&Ui.scaleUp) } },
@@ -156,6 +157,9 @@ test "shortcut matching respects actions and modifiers" {
     try expectHandler(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, c.GLFW_MOD_ALT), .SEEK, &seekBackwardFine);
     try expectHandler(match(c.GLFW_KEY_RIGHT, c.GLFW_REPEAT, c.GLFW_MOD_ALT), .SEEK, &seekForwardFine);
     try expectHandler(match(c.GLFW_KEY_HOME, c.GLFW_PRESS, 0), .SEEK, &seekStart);
+    try expectHandler(match(c.GLFW_KEY_S, c.GLFW_PRESS, c.GLFW_MOD_CONTROL), .UI, &Ui.requestSaveSyncName);
+    try std.testing.expect(match(c.GLFW_KEY_S, c.GLFW_PRESS, 0) == null);
+    try std.testing.expect(match(c.GLFW_KEY_S, c.GLFW_REPEAT, c.GLFW_MOD_CONTROL) == null);
     try std.testing.expect(match(c.GLFW_KEY_LEFT, c.GLFW_PRESS, c.GLFW_MOD_CONTROL) == null);
     try std.testing.expect(match(c.GLFW_KEY_RIGHT, c.GLFW_PRESS, c.GLFW_MOD_SHIFT | c.GLFW_MOD_ALT) == null);
     try expectHandler(match(c.GLFW_KEY_SPACE, c.GLFW_PRESS, c.GLFW_MOD_CAPS_LOCK), .PLAYER, &Player.togglePause);
