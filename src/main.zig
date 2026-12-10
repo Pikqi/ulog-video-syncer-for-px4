@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init) !void {
     c.glfwMakeContextCurrent(window);
     c.glfwSwapInterval(1);
     const gl = try Gl.init();
-    var player = try Player.init();
+    var player = try Player.init(.review);
     defer player.deinit();
 
     const context = c.ImGui_CreateContext(null) orelse return error.ImguiContextCreationFailed;
@@ -113,7 +113,7 @@ pub fn main(init: std.process.Init) !void {
         c.ImGui_Render();
 
         gl.clearFramebuffer(width, height);
-        player.render(width, height);
+        player.render(.{ .fbo = 0, .width = width, .height = height });
         c.cImGui_ImplOpenGL3_RenderDrawData(c.ImGui_GetDrawData());
         c.glfwSwapBuffers(window);
         c.mpv_render_context_report_swap(player.renderer);

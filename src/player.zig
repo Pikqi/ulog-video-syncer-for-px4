@@ -26,7 +26,11 @@ fn wake(_: ?*anyopaque) callconv(.c) void {
     c.glfwPostEmptyEvent();
 }
 
-pub fn init() !Player {
+/// `review` drives the interactive GUI. `encode` adds options for frame-exact,
+/// untimed stepping without audio output (video export).
+pub const Mode = enum { review, encode };
+
+pub fn init(mode: Mode) !Player {
     const handle = c.mpv_create() orelse return error.MpvCreationFailed;
     errdefer c.mpv_terminate_destroy(handle);
     for ([_][2][*:0]const u8{
@@ -37,6 +41,15 @@ pub fn init() !Player {
     }) |option| {
         if (c.mpv_set_option_string(handle, option[0], option[1]) < 0) return error.MpvOptionFailed;
     }
+    if (mode == .encode) for ([_][2][*:0]const u8{
+        .{ "audio", "no" },              .{ "untimed", "yes" },
+        .{ "framedrop", "no" },          .{ "hr-seek", "yes" },
+        .{ "hr-seek-framedrop", "no" },  .{ "hwdec", "no" },
+        .{ "sid", "no" },                .{ "sub-auto", "no" },
+        .{ "video-timing-offset", "0" },
+    }) |option| {
+        if (c.mpv_set_option_string(handle, option[0], option[1]) < 0) return error.MpvOptionFailed;
+    };
     if (c.mpv_initialize(handle) < 0) return error.MpvInitializationFailed;
     var gl_params: c.mpv_opengl_init_params = .{ .get_proc_address = getProc, .get_proc_address_ctx = null };
     var params = [_]c.mpv_render_param{
@@ -180,15 +193,66 @@ pub fn pollEvents(self: *Player) void {
     }
 }
 
-pub fn render(self: *Player, width: c_int, height: c_int) void {
+pub const Target = struct {
+    /// 0 is the default framebuffer (GUI).
+    fbo: c_uint,
+    width: c_int,
+    height: c_int,
+    /// GUI: true (mpv may wait for the frame's display time). Encode: false.
+    block_for_target_time: bool = true,
+};
+
+pub fn render(self: *Player, target: Target) void {
     _ = c.mpv_render_context_update(self.renderer);
     if (!self.loaded) return;
-    var fbo: c.mpv_opengl_fbo = .{ .fbo = 0, .w = width, .h = height, .internal_format = 0 };
+    var fbo: c.mpv_opengl_fbo = .{ .fbo = @intCast(target.fbo), .w = target.width, .h = target.height, .internal_format = 0 };
     var flip: c_int = 1;
+    var block: c_int = @intFromBool(target.block_for_target_time);
     var params = [_]c.mpv_render_param{
         .{ .type = c.MPV_RENDER_PARAM_OPENGL_FBO, .data = &fbo },
         .{ .type = c.MPV_RENDER_PARAM_FLIP_Y, .data = &flip },
+        .{ .type = c.MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, .data = &block },
         .{ .type = c.MPV_RENDER_PARAM_INVALID, .data = null },
     };
     if (self.check(c.mpv_render_context_render(self.renderer, &params)) and self.video_ready) self.rendered_frames += 1;
+}
+
+pub const NextFrame = struct {
+    /// mpv_render_context_update returned MPV_RENDER_UPDATE_FRAME: render() must be called.
+    update: bool,
+    /// The pending frame is a new video frame (PRESENT, neither REDRAW nor REPEAT).
+    new_frame: bool,
+};
+
+/// Polls the render context for a pending frame. Call on the GL thread before render().
+pub fn nextFrame(self: *Player) NextFrame {
+    const flags = c.mpv_render_context_update(self.renderer);
+    const update = flags & c.MPV_RENDER_UPDATE_FRAME != 0;
+    var info: c.mpv_render_frame_info = .{ .flags = 0, .target_time = 0 };
+    var new_frame = false;
+    if (update and c.mpv_render_context_get_info(self.renderer, .{ .type = c.MPV_RENDER_PARAM_NEXT_FRAME_INFO, .data = &info }) >= 0) {
+        const present = info.flags & c.MPV_RENDER_FRAME_INFO_PRESENT != 0;
+        const old = info.flags & (c.MPV_RENDER_FRAME_INFO_REDRAW | c.MPV_RENDER_FRAME_INFO_REPEAT) != 0;
+        new_frame = present and !old;
+    }
+    return .{ .update = update, .new_frame = new_frame };
+}
+
+/// Plays exactly one frame and pauses again ("frame-step", asynchronous).
+pub fn frameStep(self: *Player) bool {
+    var args = [_][*c]const u8{ "frame-step", null };
+    return self.check(c.mpv_command_async(self.handle, 0, &args));
+}
+
+/// Synchronous property read; null when mpv has no value.
+pub fn getDouble(self: *Player, name: [*:0]const u8) ?f64 {
+    var value: f64 = 0;
+    if (c.mpv_get_property(self.handle, name, c.MPV_FORMAT_DOUBLE, &value) < 0) return null;
+    return value;
+}
+
+pub fn getInt(self: *Player, name: [*:0]const u8) ?i64 {
+    var value: i64 = 0;
+    if (c.mpv_get_property(self.handle, name, c.MPV_FORMAT_INT64, &value) < 0) return null;
+    return value;
 }
