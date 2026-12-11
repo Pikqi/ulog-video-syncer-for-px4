@@ -10,11 +10,14 @@ const Folder = @import("folder.zig");
 const GraphUi = @import("telemetry/graphs_ui.zig");
 const Shortcuts = @import("shortcuts.zig");
 const Workspace = @import("workspace.zig");
+const ExportJob = @import("export_job.zig");
 
 /// The editable video path field; `Workspace.video_path` is the loaded video.
 path: Workspace.PathBuffer = @splat(0),
 /// Set by the Ctrl+S shortcut; the rename runs at the start of the next draw.
 save_name_requested: bool = false,
+/// A video export running as a child process (Telemetry tab button).
+export_job: ExportJob = .{},
 seek_preview: f32 = 0,
 dragging: bool = false,
 telemetry: TelemetryUi = .{},
@@ -84,6 +87,116 @@ fn drawSyncName(self: *Ui, player: *const Player, workspace: *Workspace) void {
     };
     c.ImGui_TextDisabled("%s", text.ptr);
     drawNameMessage(workspace);
+    c.ImGui_Separator();
+    self.drawExport(player, workspace);
+}
+
+const color_error: c.ImVec4 = .{ .x = 1, .y = 0.45, .z = 0.4, .w = 1 };
+const color_ok: c.ImVec4 = .{ .x = 0.45, .y = 0.9, .z = 0.45, .w = 1 };
+const color_warn: c.ImVec4 = .{ .x = 1, .y = 0.8, .z = 0.35, .w = 1 };
+
+/// Formats for an ImGui "%s" argument; a too long text becomes "...".
+fn fmtZ(buffer: []u8, comptime format: []const u8, args: anytype) [*:0]const u8 {
+    const text: [:0]const u8 = std.fmt.bufPrintZ(buffer, format, args) catch "...";
+    return text.ptr;
+}
+
+fn wrappedColored(color: c.ImVec4, text: []const u8) void {
+    var buffer: [8192]u8 = undefined;
+    c.ImGui_PushTextWrapPos(0);
+    c.ImGui_TextColored(color, "%s", fmtZ(&buffer, "{s}", .{text}));
+    c.ImGui_PopTextWrapPos();
+}
+
+/// Why the export button is disabled, or null when it can start.
+fn exportUnavailable(self: *const Ui, player: *const Player, workspace: *const Workspace) ?[:0]const u8 {
+    if (!player.loaded or workspace.videoPath() == null) return "Load a video to export it with the HUD";
+    if (workspace.log_source.active_path == null) return "Import a ULog to export the video with its HUD";
+    if (self.export_job.running()) return "An export is already running";
+    return null;
+}
+
+/// The export button, its target and the job's state: progress and Cancel
+/// while running; the outcome, the child's error lines and the last stderr
+/// lines (Details) until the next start or Dismiss.
+fn drawExport(self: *Ui, player: *const Player, workspace: *Workspace) void {
+    c.ImGui_PushID("export");
+    defer c.ImGui_PopID();
+    const job = &self.export_job;
+    const unavailable = self.exportUnavailable(player, workspace);
+    c.ImGui_BeginDisabled(unavailable != null);
+    if (c.ImGui_Button("Export video with HUD")) {
+        _ = job.start(workspace.io, .{
+            .video = workspace.videoPath().?,
+            .ulog = workspace.log_source.active_path.?,
+            .offset_seconds = workspace.session.offset_seconds,
+        });
+    }
+    c.ImGui_EndDisabled();
+    if (unavailable) |reason| c.ImGui_SetItemTooltip("%s", reason.ptr);
+    var line: [std.Io.Dir.max_path_bytes + 64]u8 = undefined;
+    if (job.running()) {
+        c.ImGui_TextDisabled("%s", fmtZ(&line, "Output: {s}", .{job.outputSlice()}));
+    } else if (unavailable) |reason| {
+        c.ImGui_TextDisabled("%s", reason.ptr);
+    } else {
+        var target: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        // Recomputed every frame (a few stats): the folder may change, and
+        // start() picks the name again right before spawning.
+        const text: [:0]const u8 = if (ExportJob.outputPath(&target, workspace.videoPath().?, workspace.log_source.active_path.?, ExportJob.FileSystem{ .io = workspace.io })) |path|
+            std.fmt.bufPrintZ(&line, "Output: {s} (offset {d:.3} s)", .{ path, workspace.session.offset_seconds }) catch "Output (long path)"
+        else |err| switch (err) {
+            error.NoFreeName => "No free output name (-2 .. -999 all exist beside the video)",
+            error.InvalidUlogName => "The ULog name gives no output name",
+            error.NameTooLong => "The output path would be too long",
+        };
+        c.ImGui_TextDisabled("%s", text.ptr);
+    }
+
+    switch (job.state) {
+        .idle => {},
+        .running => {
+            if (job.progress) |progress| {
+                const fraction: f32 = if (progress.expected == 0) 0 else @floatCast(@min(0.99, @as(f64, @floatFromInt(progress.frames)) / @as(f64, @floatFromInt(progress.expected))));
+                c.ImGui_ProgressBar(fraction, .{ .x = -std.math.floatMin(f32), .y = 0 }, fmtZ(&line, "{d}/{d} frames ({d}%)", .{ progress.frames, progress.expected, progress.percent }));
+                c.ImGui_TextDisabled("%s", fmtZ(&line, "{s}", .{job.progressText()}));
+            } else {
+                c.ImGui_ProgressBar(0, .{ .x = -std.math.floatMin(f32), .y = 0 }, "Starting...");
+                c.ImGui_TextDisabled("Loading the video and checking ffmpeg");
+            }
+            if (c.ImGui_Button(if (job.cancel_requested) "Cancelling..." else "Cancel export")) job.cancel();
+        },
+        .succeeded => wrappedColored(color_ok, job.summaryText()),
+        .cancelled => wrappedColored(color_warn, job.summaryText()),
+        .failed => {
+            wrappedColored(color_error, job.summaryText());
+            if (job.errorText().len > 0) wrappedColored(color_error, job.errorText());
+        },
+    }
+    if (job.state != .idle and job.tail_count > 0) {
+        if (c.ImGui_CollapsingHeader("Details (last export messages)", 0)) {
+            for (0..job.tail_count) |i| {
+                c.ImGui_TextWrapped("%s", fmtZ(&line, "{s}", .{job.tailLine(i)}));
+            }
+        }
+    }
+    if (job.state != .idle and job.state != .running) {
+        if (c.ImGui_Button("Dismiss")) job.dismiss();
+    }
+}
+
+/// A one-line export status below the tabs, so a running or failed export
+/// is visible from every tab.
+fn drawExportStatus(self: *const Ui) void {
+    const job = &self.export_job;
+    var line: [96]u8 = undefined;
+    switch (job.state) {
+        .idle => {},
+        .running => c.ImGui_TextDisabled("%s", if (job.progress) |p| fmtZ(&line, "Exporting: {d}% (Telemetry tab)", .{p.percent}) else "Exporting: starting (Telemetry tab)"),
+        .succeeded => c.ImGui_TextColored(color_ok, "Export finished (Telemetry tab)"),
+        .cancelled => c.ImGui_TextColored(color_warn, "Export cancelled (Telemetry tab)"),
+        .failed => c.ImGui_TextColored(color_error, "Export failed: see the Telemetry tab"),
+    }
 }
 
 fn drawNameMessage(workspace: *const Workspace) void {
@@ -198,6 +311,7 @@ pub fn nudgeReview(self: *Ui, delta: f64) void {
 /// Returns true when the user requests application shutdown.
 pub fn draw(self: *Ui, player: *Player, workspace: *Workspace) bool {
     var quit = false;
+    self.export_job.poll(workspace.io);
     const telemetry = &workspace.session;
     const folder = &workspace.folder;
     if (self.save_name_requested) {
@@ -266,6 +380,7 @@ pub fn draw(self: *Ui, player: *Player, workspace: *Workspace) bool {
             c.ImGui_EndTabBar();
         }
         c.ImGui_Separator();
+        self.drawExportStatus();
         quit = c.ImGui_Button("Quit");
     }
     c.ImGui_End();

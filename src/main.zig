@@ -76,6 +76,9 @@ pub fn main(init: std.process.Init) !u8 {
         }});
     }
     var ui: Ui = .{};
+    // A running export child gets SIGINT and up to 5 s to finalize its partial
+    // output; then it is killed, so nothing keeps writing after the GUI exits.
+    defer ui.export_job.shutdown(workspace.io, 5000);
     // Capture the pristine style (after startup setup) for UI scaling.
     ui.initStyle();
     if (workspace.videoPath()) |path| {
