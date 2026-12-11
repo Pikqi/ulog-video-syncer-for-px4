@@ -11,6 +11,7 @@ written in Zig.
 - GLFW development headers/library (3.3 or newer) and `pkg-config`
 - libmpv development headers/library with the OpenGL render API
 - Git and network access for the initial Zig dependency fetch
+- For `--export` only: `ffmpeg` with the `libx264` encoder on `PATH`
 
 For example, on Debian/Ubuntu:
 
@@ -42,7 +43,8 @@ validated in this milestone.
 ### Nix development shell
 
 On Linux (x86_64 or aarch64), the flake provides **Zig 0.16.0**, `pkg-config`,
-Git, GLFW, libmpv, OpenGL libraries, GDB, and LLDB. `flake.lock` pins the package
+Git, GLFW, libmpv, OpenGL libraries, GDB, LLDB, and `ffmpeg-headless` (ffmpeg
+and ffprobe with libx264, needed only by `--export`). `flake.lock` pins the package
 set; no system development packages are needed.
 
 ```sh
@@ -100,9 +102,15 @@ zig build run -- "/path/to/flight-folder"
 zig build run -- flight.ulg
 zig build run -- --ulog flight.ulg
 zig build run -- --ulog flight.ulg --start 30 video.mp4
+zig build run -- --export out.mp4 --from 30 --to 35 video__log__off+18.000s.mp4
 ```
 
-The installed executable is `zig-out/bin/ulog_syncer`.
+The installed executable is `zig-out/bin/ulog_syncer`. Usage:
+
+```
+ulog_syncer [--smoke-test] [--start seconds] [--ulog path] [--] [video-folder-or-log-path]
+ulog_syncer --export out.mp4 [--offset seconds] [--from seconds] [--to seconds] [--ulog path] [--] video
+```
 
 The positional argument can also be a **folder**. Folder mode scans only its
 immediate files (not subfolders), sorts filenames lexicographically, and opens
@@ -159,6 +167,59 @@ always wins: the filename's offset applies only when its ULog stem matches. A
 missing or failing ULog keeps the current telemetry and offset; the reason is
 shown in the **Playback** tab and logged at startup. Names without a valid
 suffix load exactly as before.
+
+### Exporting a video with the telemetry HUD
+
+`--export` renders the video with a telemetry HUD burned in and writes an MP4,
+without opening the GUI:
+
+```sh
+nix develop -c zig build run -- --export /tmp/flight.mp4 --from 30 --to 35 \
+  "PXL_20260427_132735069__log_14_2026-4-27-15-30-16__off+18.000s.mp4"
+```
+
+- **Offset.** It comes from the video name saved with Ctrl+S (the name's ULog
+  is imported as usual), or from `--offset S`, which overrides the name. If
+  neither applies (a plain name, or `--ulog` names another log than the
+  suffix), the export refuses to start: offset zero is not proof of
+  synchronization. Pass `--offset 0` to export unsynchronized on purpose.
+  Telemetry is required: without a loaded ULog the export fails.
+- **Range.** `--from`/`--to` are video times in seconds; frames with
+  `from <= pts < to` are exported (hr-seek accepts a frame up to 5 ms before
+  `from`). Defaults are the start and the end of the video; `--to` past the end
+  is clamped, `--from` at or past the end is an error.
+- **Input.** A single video file. A folder or a `.ulg` positional argument is
+  rejected.
+- **Output.** H.264 (libx264, CRF 18, preset medium), yuv420p, BT.709 tv
+  range, tagged as such; the source audio is copied, aligned with the first
+  exported frame. The output frame rate is the source's average frame rate
+  and every source frame in the range is written once (1:1), so a 5 s range
+  of a 29.796 fps video gives 149 frames. The size is the video's display
+  size (rotation applied), rounded down to even numbers. `+faststart` puts the
+  index at the front.
+- **Never overwrites.** An existing output file, a missing output directory,
+  a missing `ffmpeg` or an `ffmpeg` without libx264 fail before anything is
+  rendered. The container must accept the copied audio without transcoding
+  (MP4 with AAC, as phones record, works).
+- **Progress** is logged every 2 s with an ETA. **Ctrl-C** (or SIGTERM) stops
+  cleanly: the frames written so far are finalized into a shorter, playable
+  file that is kept and named in the log; a second Ctrl-C exits at once. If
+  ffmpeg fails, the incomplete output is deleted.
+- **Exit codes:** 0 success, 1 error, 130 interrupted.
+- **Speed.** Frames are stepped one by one through mpv and read back from an
+  offscreen framebuffer; a GL context is still needed (a hidden window, or a
+  virtual X display). With Mesa's llvmpipe software renderer 1080p exports at
+  roughly 8–12 frames per second.
+
+The HUD shows the flight mode and arming state (top left), log time
+`T+mm:ss.s` (top center), battery percentage, bar, voltage and current (top
+right), indicated airspeed and ground speed in m/s (left), AMSL altitude
+(right), an artificial horizon with heading (bottom center) and both sticks in
+Mode 2 (bottom corners). It scales with the output height. A stream missing
+from the log hides its element; data that is stale, invalid or outside the
+log's range shows `—`. Position (it would reveal the location) and vibration
+(diagnostics) are not shown. Text uses DejaVu Sans Bold, embedded in the
+executable; its license is in `src/export/fonts/LICENSE-DejaVu.txt`.
 
 ### Browsing without a video
 
@@ -420,7 +481,7 @@ nonblocking, allowing video rendering and control on the main GL thread.
 - `src/player.zig`: mpv lifecycle, playback state, commands, and rendering
 - `src/args.zig`: CLI options and argument parsing, with unit tests
 - `src/playback.zig`: playback helpers and seek bounds, with unit tests
-- `src/gl.zig`: minimal OpenGL loader and framebuffer clearing
+- `src/gl.zig`: minimal OpenGL loader, framebuffer clearing, export FBO and readback
 - `src/c.h` / `src/c.zig`: shared C imports
 - `src/ulog.zig` / `src/ulog/`: native framing, owned catalog, schema layouts and checked decoding
 - `src/ulog_tests.zig`: deterministic binary fixtures and headless parser/extraction tests
@@ -433,6 +494,14 @@ nonblocking, allowing video rendering and control on the main GL thread.
 - `src/telemetry/ui.zig`: ULog import/offset controls and seven-indicator overlay
 - `src/sync_name.zig`: video file-name encoding/parsing of the ULog and offset, with unit tests
 - `src/telemetry_tests.zig`: headless unit-test root
+- `src/export/`: `--export`. `run.zig` (checks, frame loop, signals, cleanup),
+  `encoder.zig` (ffmpeg argv and process), `range.zig` (range, size, frame
+  rate, progress), `hud_layout.zig` (HUD geometry, colors, formatting),
+  `hud.zig` (HUD drawing), `fonts/` (DejaVu Sans Bold and its license).
+  `main.zig` imports only `export/run.zig`; the UI modules never import
+  `src/export/` and `src/export/` never imports UI modules. `range.zig`,
+  `hud_layout.zig` and `encoder.zig` are pure.
+- `src/export_tests.zig`: headless unit-test root for the pure export modules
 
 ### Adding another data format
 

@@ -8,7 +8,6 @@ const Gl = @import("../gl.zig");
 const Player = @import("../player.zig");
 const Workspace = @import("../workspace.zig");
 const Args = @import("../args.zig").Args;
-const Folder = @import("../folder.zig");
 const encoder = @import("encoder.zig");
 const range = @import("range.zig");
 const hud = @import("hud.zig");
@@ -25,7 +24,7 @@ pub const PrepareError = error{
 
 /// Rejects a folder or a .ulg before Workspace.startup, so nothing is scanned.
 pub fn checkSource(io: std.Io, path: []const u8) !void {
-    if (Folder.isUlogPath(path)) {
+    if (std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".ulg")) {
         std.log.err("--export needs a video file; '{s}' is a ULog (use --ulog)", .{path});
         return error.ExportNeedsVideoFile;
     }
