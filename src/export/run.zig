@@ -95,8 +95,12 @@ pub const Options = struct {
     output_path: []const u8,
     from_seconds: ?f64,
     to_seconds: ?f64,
+    /// Where the session's offset came from, for the log (see `prepare`).
+    offset_source: OffsetSource,
     timeouts: Timeouts = .{},
 };
+
+pub const OffsetSource = enum { filename, option };
 
 pub const Timeouts = struct {
     /// loadfile -> loaded + seekable + video-out-params/dw > 0
@@ -310,7 +314,12 @@ pub fn run(options: Options) RunError!Summary {
         return error.ExportRangeEmpty;
     }
 
-    std.log.info("export: {s} -> {s}; {d}x{d} @ {d:.3} fps; video {d:.3}-{d:.3} s; offset {d:.3} s", .{ video, options.output_path, size.width, size.height, fps, r.from, r.to, options.workspace.session.offset_seconds });
+    const offset = options.workspace.session.offset_seconds;
+    const ulog = if (options.workspace.log_source.active_path) |p| std.fs.path.stem(p) else "-";
+    std.log.info("export: {s} -> {s}; {d}x{d} @ {d:.3} fps; video {d:.3}-{d:.3} s; offset {s}{d:.3} s ({s}); ULog {s}", .{ video, options.output_path, size.width, size.height, fps, r.from, r.to, if (offset < 0) "-" else "+", @abs(offset), switch (options.offset_source) {
+        .filename => "filename",
+        .option => "--offset",
+    }, ulog });
 
     // F. encoder, with audio aligned to the first frame actually exported
     var arena_state = std.heap.ArenaAllocator.init(options.gpa);

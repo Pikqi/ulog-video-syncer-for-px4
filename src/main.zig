@@ -167,6 +167,7 @@ fn runExport(init: std.process.Init, options: Args) !u8 {
         .output_path = options.export_path.?,
         .from_seconds = options.from_seconds,
         .to_seconds = options.to_seconds,
+        .offset_source = if (options.offset_seconds != null) .option else .filename,
     }) catch |err| switch (err) {
         error.Interrupted => return 130,
         else => return err,
