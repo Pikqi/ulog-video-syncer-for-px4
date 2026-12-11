@@ -226,6 +226,41 @@ position stream or valid samples, and the dot is left out while the current
 sample is unavailable. Vibration (diagnostics) is not shown. Text uses DejaVu Sans Bold, embedded in the
 executable; its license is in `src/export/fonts/LICENSE-DejaVu.txt`.
 
+### Exporting from the GUI
+
+The **Telemetry** tab has an **Export video with HUD** button below the
+file-name offset button, so the command line is not needed. It runs the same
+export as `--export` (whole video, same HUD and output format) in a separate
+process of the same executable, so the GUI stays responsive while it runs.
+
+- **Available** with a loaded video and an active single ULog; otherwise the
+  button is disabled and the reason is shown under it (and as its tooltip).
+  Only one export runs at a time.
+- **What is exported:** the loaded video, the active ULog and the offset
+  currently shown in the GUI, whether or not it was saved in the file name
+  (the GUI passes `--ulog` and `--offset` explicitly). The ULog is re-imported
+  by the export with the default instance-0 selection; a different instance
+  picked in the catalog is not carried over.
+- **Output name:** `<ULog stem>.mp4` in the video's folder. If that exists,
+  the first free `<ULog stem>-2.mp4`, `-3.mp4`, ... (up to `-999`) is used;
+  the loaded video's own name is always skipped. Nothing is ever
+  overwritten. The name that will be used is shown under the button and is
+  picked again right before the export starts.
+- **While it runs:** a progress bar with frames, percentage, speed and ETA,
+  and a **Cancel export** button. Cancel stops it like Ctrl-C on the command
+  line: the frames written so far are kept as a shorter, playable file.
+  Quitting the GUI during an export does the same (it waits up to 5 s for the
+  partial file to be finalized, then kills the export).
+- **Outcome:** shown under the button until the next export or **Dismiss**:
+  "Exported N frames to <path>", "Cancelled, partial output kept: <path>", or
+  an error in red with the export's own `error:` lines (for example ffmpeg
+  missing from `PATH`) and the exit code. **Details** expands the last 20
+  lines the export printed, including ffmpeg's messages. A one-line status
+  below the tabs (above **Quit**) shows a running, finished or failed export
+  from every tab.
+- The export process inherits the GUI's environment: `ffmpeg` with libx264
+  must be on the GUI's `PATH`, and it needs the same display/GL access.
+
 ### Browsing without a video
 
 A video is optional. Opened without one — `--ulog`, a positional `.ulg`, or a
@@ -506,7 +541,12 @@ nonblocking, allowing video rendering and control on the main GL thread.
   `main.zig` imports only `export/run.zig`; the UI modules never import
   `src/export/` and `src/export/` never imports UI modules. `range.zig`,
   `hud_layout.zig` and `encoder.zig` are pure.
+- `src/export_job.zig`: the GUI's export button backend: output name choice,
+  spawning `ulog_syncer --export` as a child process, non-blocking stderr
+  parsing (progress, `error:` lines, summary), cancel and shutdown. No ImGui
+  and no imports from `src/export/`; drawn by `ui.zig`.
 - `src/export_tests.zig`: headless unit-test root for the pure export modules
+  and `export_job.zig` (including a check that it parses `range.formatProgress`)
 
 ### Adding another data format
 
