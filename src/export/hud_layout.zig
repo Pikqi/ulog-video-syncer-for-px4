@@ -5,6 +5,7 @@
 const std = @import("std");
 const types = @import("../telemetry/types.zig");
 const horizon = @import("../telemetry/horizon.zig");
+const path = @import("../telemetry/path.zig");
 
 pub const Rect = struct {
     x: f32,
@@ -41,6 +42,14 @@ pub const log_time_offset_y: f32 = 12;
 /// Box reserved for the log-time text in the overlap check (centered on x).
 pub const log_time_box_width: f32 = 220;
 pub const battery_size = Point{ .x = 330, .y = 104 };
+/// GPS minimap: right side, below the battery panel, above the altitude panel.
+pub const minimap_size = Point{ .x = 330, .y = 200 };
+pub const minimap_gap: f32 = 14;
+/// Inset of the projected path inside the minimap panel; leaves room for the
+/// current-position dot (radius + outline) at the path's extremes.
+pub const minimap_padding: f32 = 18;
+pub const minimap_line_thickness: f32 = 2;
+pub const minimap_dot_radius: f32 = 7;
 pub const side_panel_size = Point{ .x = 250, .y = 170 };
 /// Speeds and altitude panels are vertically centered on this fraction of H.
 pub const side_panel_center_y: f32 = 0.42;
@@ -117,6 +126,11 @@ pub const colors = struct {
     pub const shadow: u32 = 0xA0000000;
     pub const stick_cross: u32 = 0xA0C0C0C0;
     pub const battery_bar_track: u32 = 0x40FFFFFF;
+    /// Flown part of the GPS path (orange, like the GUI's flight path).
+    pub const path_flown: u32 = 0xFF55B9FF;
+    /// Part of the path still ahead.
+    pub const path_ahead: u32 = 0x70FFFFFF;
+    pub const dot_outline: u32 = 0xFF000000;
 };
 
 pub const dash = "\u{2014}";
@@ -131,6 +145,7 @@ pub const Layout = struct {
     log_time_center_x: f32,
     log_time_y: f32,
     battery: Rect,
+    minimap: Rect,
     speeds: Rect,
     altitude: Rect,
     horizon: Rect,
@@ -147,10 +162,11 @@ pub const Layout = struct {
     }
 
     /// Boxes reserved for every element, for the overlap and bounds checks.
-    pub fn boxes(l: Layout) [9]Rect {
+    pub fn boxes(l: Layout) [10]Rect {
         const u = l.unit;
         return .{
             l.mode,
+            l.minimap,
             .{ .x = l.log_time_center_x - log_time_box_width * u / 2, .y = l.log_time_y, .w = log_time_box_width * u, .h = l.font.time * 1.25 },
             l.battery,
             l.speeds,
@@ -186,6 +202,7 @@ pub fn compute(output: Rect) Layout {
         .log_time_center_x = x0 + W / 2,
         .log_time_y = y0 + m + log_time_offset_y * u,
         .battery = .{ .x = x0 + W - m - battery_size.x * u, .y = y0 + m, .w = battery_size.x * u, .h = battery_size.y * u },
+        .minimap = .{ .x = x0 + W - m - minimap_size.x * u, .y = y0 + m + (battery_size.y + minimap_gap) * u, .w = minimap_size.x * u, .h = minimap_size.y * u },
         .speeds = .{ .x = x0 + m, .y = panel_y, .w = side_panel_size.x * u, .h = side_panel_size.y * u },
         .altitude = .{ .x = x0 + W - m - side_panel_size.x * u, .y = panel_y, .w = side_panel_size.x * u, .h = side_panel_size.y * u },
         .horizon = .{ .x = x0 + (W - horizon_size.x * u) / 2, .y = y0 + H - m - (horizon_bottom_gap + horizon_size.y) * u, .w = horizon_size.x * u, .h = horizon_size.y * u },
@@ -318,6 +335,50 @@ pub fn horizonPoint(box: Rect, p: horizon.Point) Point {
     return .{ .x = box.x + box.w / 2 + p.x * k, .y = box.y + box.h / 2 + p.y * k };
 }
 
+// GPS minimap -------------------------------------------------------------------------
+
+/// The flight path projected once per export into the minimap box (north up,
+/// aspect kept by path.project). Invalid samples become NaN points, which
+/// break the line as in the GUI's flight path.
+pub const PathView = struct {
+    bounds: path.Bounds,
+    points: []Point,
+    timestamps: []u64,
+
+    pub fn deinit(self: PathView, gpa: std.mem.Allocator) void {
+        gpa.free(self.points);
+        gpa.free(self.timestamps);
+    }
+
+    /// Null when no sample is valid (the panel is hidden).
+    pub fn init(gpa: std.mem.Allocator, samples: []const types.Sample(types.Position), box: Rect, unit: f32) !?PathView {
+        const b = path.bounds(samples) orelse return null;
+        const points = try gpa.alloc(Point, samples.len);
+        errdefer gpa.free(points);
+        const timestamps = try gpa.alloc(u64, samples.len);
+        for (samples, points, timestamps) |sample, *point, *t| {
+            t.* = sample.timestamp_us;
+            point.* = if (sample.valid) minimapPoint(box, b, sample.value, unit) else .{ .x = std.math.nan(f32), .y = std.math.nan(f32) };
+        }
+        return .{ .bounds = b, .points = points, .timestamps = timestamps };
+    }
+
+    /// Number of samples at or before `target_us` (the flown part); 0 for null.
+    pub fn flownCount(self: PathView, target_us: ?u64) usize {
+        const t = target_us orelse return 0;
+        return std.sort.upperBound(u64, self.timestamps, t, struct {
+            fn order(key: u64, item: u64) std.math.Order {
+                return std.math.order(key, item);
+            }
+        }.order);
+    }
+};
+
+pub fn minimapPoint(box: Rect, b: path.Bounds, position: types.Position, unit: f32) Point {
+    const q = path.project(position, b, box.w, box.h, minimap_padding * unit);
+    return .{ .x = box.x + q.x, .y = box.y + q.y };
+}
+
 // Tests ------------------------------------------------------------------------------
 
 const testing = std.testing;
@@ -341,6 +402,8 @@ test "1080p layout matches the reference geometry" {
     try testing.expectEqual(@as(f32, 960), l.log_time_center_x);
     try testing.expectEqual(@as(f32, 48), l.log_time_y);
     try expectRect(.{ .x = 1554, .y = 36, .w = 330, .h = 104 }, l.battery);
+    try expectRect(.{ .x = 1554, .y = 154, .w = 330, .h = 200 }, l.minimap);
+    try testing.expect(l.minimap.bottom() < l.altitude.y);
     try expectRect(.{ .x = 36, .y = 368.6, .w = 250, .h = 170 }, l.speeds);
     try expectRect(.{ .x = 1634, .y = 368.6, .w = 250, .h = 170 }, l.altitude);
     try expectRect(.{ .x = 780, .y = 764, .w = 360, .h = 240 }, l.horizon);
@@ -435,4 +498,34 @@ test "horizon origin maps to the box center" {
     try testing.expectEqual(Point{ .x = 960, .y = 884 }, p);
     const edge = horizonPoint(box, .{ .x = horizon.width / 2, .y = horizon.height / 2 });
     try testing.expectEqual(Point{ .x = 1140, .y = 1004 }, edge);
+}
+
+test "minimap path keeps north up, aspect and breaks at invalid samples" {
+    const box: Rect = .{ .x = 1554, .y = 154, .w = 330, .h = 200 };
+    const S = types.Sample(types.Position);
+    const samples = [_]S{
+        .{ .timestamp_us = 10, .value = .{ .latitude_deg = 45.0, .longitude_deg = 20.0 }, .valid = true },
+        .{ .timestamp_us = 20, .value = .{ .latitude_deg = 0, .longitude_deg = 0 }, .valid = false },
+        .{ .timestamp_us = 30, .value = .{ .latitude_deg = 45.001, .longitude_deg = 20.001 }, .valid = true },
+        .{ .timestamp_us = 40, .value = .{ .latitude_deg = 45.0005, .longitude_deg = 20.0005 }, .valid = true },
+    };
+    const view = (try PathView.init(testing.allocator, &samples, box, 1)).?;
+    defer view.deinit(testing.allocator);
+    try testing.expect(std.math.isNan(view.points[1].x));
+    for ([_]usize{ 0, 2, 3 }) |i| {
+        const p = view.points[i];
+        try testing.expect(p.x >= box.x + minimap_padding - 0.01 and p.x <= box.right() - minimap_padding + 0.01);
+        try testing.expect(p.y >= box.y + minimap_padding - 0.01 and p.y <= box.bottom() - minimap_padding + 0.01);
+    }
+    // North is up: the later, more northern sample is higher; a square span stays square.
+    try testing.expect(view.points[2].y < view.points[0].y);
+    try testing.expectApproxEqAbs(view.points[2].x - view.points[0].x, view.points[0].y - view.points[2].y, 0.01);
+    try testing.expectApproxEqAbs(box.x + box.w / 2, view.points[3].x, 0.01);
+    try testing.expectEqual(@as(usize, 0), view.flownCount(null));
+    try testing.expectEqual(@as(usize, 0), view.flownCount(5));
+    try testing.expectEqual(@as(usize, 3), view.flownCount(30));
+    try testing.expectEqual(@as(usize, 4), view.flownCount(99));
+
+    const none = [_]S{.{ .timestamp_us = 1, .value = .{ .latitude_deg = 1, .longitude_deg = 1 }, .valid = false }};
+    try testing.expect((try PathView.init(testing.allocator, &none, box, 1)) == null);
 }

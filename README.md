@@ -213,12 +213,17 @@ nix develop -c zig build run -- --export /tmp/flight.mp4 --from 30 --to 35 \
 
 The HUD shows the flight mode and arming state (top left), log time
 `T+mm:ss.s` (top center), battery percentage, bar, voltage and current (top
-right), indicated airspeed and ground speed in m/s (left), AMSL altitude
-(right), an artificial horizon with heading (bottom center) and both sticks in
-Mode 2 (bottom corners). It scales with the output height. A stream missing
-from the log hides its element; data that is stale, invalid or outside the
-log's range shows `—`. Position (it would reveal the location) and vibration
-(diagnostics) are not shown. Text uses DejaVu Sans Bold, embedded in the
+right), a GPS minimap below the battery panel, indicated airspeed and ground
+speed in m/s (left), AMSL altitude (right), an artificial horizon with heading
+(bottom center) and both sticks in Mode 2 (bottom corners). It scales with the
+output height. A stream missing from the log hides its element; data that is
+stale, invalid or outside the log's range shows `—`. The minimap draws the
+whole valid flight path, north up, with the same local projection as the GUI's
+"Flight path (local view)" (no coordinates, no map tiles); the part already
+flown is orange, the rest faint white, and a yellow dot marks the current
+position. Invalid samples break the line; the panel is hidden without a
+position stream or valid samples, and the dot is left out while the current
+sample is unavailable. Vibration (diagnostics) is not shown. Text uses DejaVu Sans Bold, embedded in the
 executable; its license is in `src/export/fonts/LICENSE-DejaVu.txt`.
 
 ### Browsing without a video

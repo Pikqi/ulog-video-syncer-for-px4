@@ -8,11 +8,17 @@ const horizon = @import("../telemetry/horizon.zig");
 const L = @import("hud_layout.zig");
 
 pub const Rect = L.Rect;
+pub const PathView = L.PathView;
 
 pub const Frame = struct {
     snapshot: types.Snapshot,
     /// Video position + offset in seconds (log time relative to the origin); null hides it.
     log_time_s: ?f64,
+    /// The GPS path projected into the minimap box once per export; null hides
+    /// the minimap (no position stream or no valid sample).
+    path: ?*const PathView = null,
+    /// Telemetry target time (µs), splitting the path into flown and ahead.
+    target_us: ?u64 = null,
 };
 
 const ttf = @embedFile("fonts/DejaVuSans-Bold.ttf");
@@ -70,6 +76,7 @@ pub fn draw(dl: *c.ImDrawList, font: *c.ImFont, rect: L.Rect, frame: Frame) void
     drawMode(ctx, snap.flight_mode);
     drawLogTime(ctx, frame.log_time_s);
     drawBattery(ctx, snap.battery);
+    if (frame.path) |view| drawMinimap(ctx, view, frame.target_us, snap.position);
     drawSpeeds(ctx, snap.airspeed, snap.ground_speed);
     drawAltitude(ctx, snap.altitude);
     drawHorizon(ctx, snap.attitude);
@@ -123,6 +130,35 @@ fn drawBattery(ctx: Ctx, r: types.Result(types.Battery)) void {
         if (fraction > 0) c.ImDrawList_AddRectFilled(ctx.dl, .{ .x = x0, .y = y0 }, .{ .x = x0 + (x1 - x0) * fraction, .y = y1 }, color);
     }
     ctx.text(l.font.secondary, p.x + pad, p.y + l.s(L.battery_row2_y), if (r == .available) L.colors.label else L.colors.unavailable, b.detail);
+}
+
+fn drawMinimap(ctx: Ctx, view: *const PathView, target_us: ?u64, current: types.Result(types.Position)) void {
+    const l = ctx.l;
+    const p = l.minimap;
+    ctx.panel(p, l.s(L.panel_rounding));
+    const flown = view.flownCount(target_us);
+    const t = l.s(L.minimap_line_thickness);
+    var previous: ?L.Point = null;
+    for (view.points, 0..) |point, i| {
+        if (std.math.isNan(point.x)) {
+            previous = null;
+            continue;
+        }
+        if (previous) |old| {
+            const color = if (i < flown) L.colors.path_flown else L.colors.path_ahead;
+            c.ImDrawList_AddLineEx(ctx.dl, Ctx.v(old), Ctx.v(point), color, t);
+        }
+        previous = point;
+    }
+    const pad = l.s(L.panel_padding);
+    ctx.text(l.font.label, p.x + pad, p.y + pad / 2, L.colors.label, "N");
+    // Only a usable current sample gets a dot; otherwise the path stays alone.
+    if (current == .available) {
+        const dot = Ctx.v(L.minimapPoint(p, view.bounds, current.available, l.unit));
+        const r = l.s(L.minimap_dot_radius);
+        c.ImDrawList_AddCircleFilled(ctx.dl, dot, r + l.s(L.border_thickness), L.colors.dot_outline, 20);
+        c.ImDrawList_AddCircleFilled(ctx.dl, dot, r, L.colors.accent, 20);
+    }
 }
 
 fn drawSpeeds(ctx: Ctx, ias: types.Result(f32), gs: types.Result(f32)) void {

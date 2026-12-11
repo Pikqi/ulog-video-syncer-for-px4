@@ -11,6 +11,8 @@ const Args = @import("../args.zig").Args;
 const encoder = @import("encoder.zig");
 const range = @import("range.zig");
 const hud = @import("hud.zig");
+const hud_layout = @import("hud_layout.zig");
+const lookup = @import("../telemetry/lookup.zig");
 
 pub const PrepareError = error{
     ExportNeedsVideoFile,
@@ -297,6 +299,11 @@ pub fn run(options: Options) RunError!Summary {
     if (!c.cImGui_ImplOpenGL3_InitEx("#version 330 core")) return error.ImguiOpenGLInitializationFailed;
     defer c.cImGui_ImplOpenGL3_Shutdown();
     const hud_rect: hud.Rect = .{ .x = 0, .y = 0, .w = @floatFromInt(size.width), .h = @floatFromInt(size.height) };
+    // The GPS path does not change during an export: bounds and projection once.
+    const session = &options.workspace.session;
+    const layout = hud_layout.compute(hud_rect);
+    const path_view: ?hud.PathView = if (session.position) |stream| try hud.PathView.init(options.gpa, stream.samples, layout.minimap, layout.unit) else null;
+    defer if (path_view) |view| view.deinit(options.gpa);
 
     // D/E. seek and first frame. Seeking even to 0 makes mpv deliver the first
     // frame anew, now into the FBO.
@@ -354,6 +361,8 @@ pub fn run(options: Options) RunError!Summary {
             hud.draw(c.ImGui_GetForegroundDrawList(), font, hud_rect, .{
                 .snapshot = options.workspace.session.snapshot(pts),
                 .log_time_s = pts + options.workspace.session.offset_seconds,
+                .path = if (path_view) |*view| view else null,
+                .target_us = lookup.targetTime(session.origin_us, pts, session.offset_seconds),
             });
             c.ImGui_Render();
             gl.bindFbo(fbo);
