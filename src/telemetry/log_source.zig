@@ -77,6 +77,7 @@ pub fn importSelected(self: *Source, io: std.Io, session: *Session) bool {
     self.active_path = path;
     self.graphs = graph_candidate;
     graph_candidate = .{};
-    _ = std.fmt.bufPrintZ(&self.message, "Imported selected telemetry; offset reset once.", .{}) catch unreachable;
+    // Success needs no message: the UI shows the active log.
+    self.message[0] = 0;
     return true;
 }

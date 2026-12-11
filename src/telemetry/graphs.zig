@@ -93,9 +93,9 @@ pub fn title(group: Group) [:0]const u8 {
 
 /// Graphs selected when the panel first opens: the families most useful for
 /// matching flight video against the log (height, attitude, speed, pilot
-/// input) plus vibration. Kept short so the panel stays readable; everything
+/// input) plus vibration and power. Kept short so the panel stays readable; everything
 /// else remains available under Choose graphs.
-pub const default_selection = [_]Group{ .altitude, .roll, .pitch, .airspeed, .controls, .vibration };
+pub const default_selection = [_]Group{ .altitude, .roll, .pitch, .airspeed, .controls, .vibration, .power };
 
 /// Case-insensitive (ASCII) substring match for the graph filter. An empty
 /// query matches every title.
@@ -144,7 +144,7 @@ test "graph filter matches case-insensitively" {
 }
 
 test "default graph selection is short and unique" {
-    try std.testing.expect(default_selection.len >= 4 and default_selection.len <= 6);
+    try std.testing.expect(default_selection.len >= 4 and default_selection.len <= 7);
     for (default_selection, 0..) |group, i| {
         for (default_selection[i + 1 ..]) |other| try std.testing.expect(group != other);
     }

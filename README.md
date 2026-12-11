@@ -115,8 +115,8 @@ ulog_syncer --export out.mp4 [--offset seconds] [--from seconds] [--to seconds] 
 The positional argument can also be a **folder**. Folder mode scans only its
 immediate files (not subfolders), sorts filenames lexicographically, and opens
 the first video paused while importing the first `.ulg` log. Separate **Videos**
-left/right arrow buttons in the **Playback** tab and **ULogs** buttons in the
-**Telemetry** tab select previous/next files, wrapping at either end. Each row
+left/right arrow buttons in the **Playback** tab's Video section and **ULogs**
+buttons in its Telemetry section select previous/next files, wrapping at either end. Each row
 shows the selected filename and its position in the list; the folder path stays
 visible above the tabs.
 Video and log selection are independent: changing video does not change the log
@@ -140,8 +140,8 @@ that import fails — and is never handed to the video player; an explicit
 
 ### Saving and loading the offset in the video file name
 
-Once the offset is found, **Save offset to video file name** (in the
-**Telemetry** tab, below the offset controls) or Ctrl+S renames the loaded
+Once the offset is found, **Save offset to file name** (in the
+**Playback** tab, below the offset controls) or Ctrl+S renames the loaded
 video so its name records the active ULog and the offset:
 
 ```
@@ -228,19 +228,19 @@ executable; its license is in `src/export/fonts/LICENSE-DejaVu.txt`.
 
 ### Exporting from the GUI
 
-The **Telemetry** tab has an **Export video with HUD** button below the
-file-name offset button, so the command line is not needed. It runs the same
+The **Export** tab lists the video, ULog, offset and output file name that
+will be used (full paths on hover) above an **Export video with HUD** button,
+so the command line is not needed. It runs the same
 export as `--export` (whole video, same HUD and output format) in a separate
 process of the same executable, so the GUI stays responsive while it runs.
 
 - **Available** with a loaded video and an active single ULog; otherwise the
-  button is disabled and the reason is shown under it (and as its tooltip).
+  button is disabled and the reason is shown beside it.
   Only one export runs at a time.
 - **What is exported:** the loaded video, the active ULog and the offset
   currently shown in the GUI, whether or not it was saved in the file name
   (the GUI passes `--ulog` and `--offset` explicitly). The ULog is re-imported
-  by the export with the default instance-0 selection; a different instance
-  picked in the catalog is not carried over.
+  by the export with the same default instance-0 selection the GUI uses.
 - **Output name:** `<ULog stem>.mp4` in the video's folder. If that exists,
   the first free `<ULog stem>-2.mp4`, `-3.mp4`, ... (up to `-999`) is used;
   the loaded video's own name is always skipped. Nothing is ever
@@ -254,7 +254,7 @@ process of the same executable, so the GUI stays responsive while it runs.
 - **Outcome:** shown under the button until the next export or **Dismiss**:
   "Exported N frames to <path>", "Cancelled, partial output kept: <path>", or
   an error in red with the export's own `error:` lines (for example ffmpeg
-  missing from `PATH`) and the exit code. **Details** expands the last 20
+  missing from `PATH`) and the exit code. **Export log** expands the last 20
   lines the export printed, including ffmpeg's messages. A one-line status
   below the tabs (above **Quit**) shows a running, finished or failed export
   from every tab.
@@ -266,8 +266,8 @@ process of the same executable, so the GUI stays responsive while it runs.
 A video is optional. Opened without one — `--ulog`, a positional `.ulg`, or a
 (log-only) folder — the application is a telemetry browser: once telemetry is
 imported, the video transport controls in the **Playback** tab are hidden and a
-**Telemetry position** scrubber appears in place of video seeking.
-It spans the combined loaded telemetry range, the overlay, flight-path marker
+telemetry **Position** scrubber appears in place of video seeking.
+It spans the combined loaded telemetry range, the **Instruments** window, flight-path marker
 and graph cursor follow it live, and Left/Right (5 s), Shift+Left/Right (30 s),
 Home, the −5 s/+5 s buttons, and click/drag on any graph move it. The offset
 still applies on top of this position exactly as it does for video. Loading a
@@ -277,9 +277,8 @@ the review position to zero (mirroring the offset reset).
 `--start <seconds>` opens the video paused at that review position (finite,
 nonnegative seconds; requires a video). It does not change the telemetry offset
 or establish synchronization. ULog telemetry is inspected and imported before
-the first UI frame; loaded stream sample counts are shown in the **Telemetry**
-tab's controls. Expand **ULog catalog and stream selection** to inspect or
-change the selection.
+the first UI frame; the **Playback** tab shows the active log's name, and
+hovering it shows its full path and per-stream sample counts.
 
 ### Keyboard shortcuts and UI scale
 
@@ -299,13 +298,13 @@ and graph geometry all rescale together, and the row beside **Show graphs** in
 the **Display** tab shows the current scale with matching buttons. Playback
 speed control moved
 from `-`/`=` to `[` and `]` to free the plus/minus keys for scaling; the
-**Playback speed** combo box is unchanged.
+**Speed** combo box is unchanged.
 
 ### Telemetry graphs
 
 The **Telemetry graphs** panel opens with Altitude Estimate, Roll Angle, Pitch
-Angle, Airspeed / Ground Speed, Manual Control Inputs and Vibration Metrics
-selected (the default set lives in `src/telemetry/graphs.zig`); graphs whose
+Angle, Airspeed / Ground Speed, Manual Control Inputs, Vibration Metrics and
+Power selected (the default set lives in `src/telemetry/graphs.zig`); graphs whose
 fields are not logged are skipped. **Choose graphs** lists every family; its
 **Filter graphs** box is a case-insensitive substring match on the graph title.
 
@@ -323,21 +322,14 @@ The application reads ULog files directly. Startup imports compatible **instance
 another instance, and fails if no supported stream is usable. A missing
 optional/default topic is nonfatal when another stream is usable.
 
-In the GUI's **Telemetry** tab, enter a **ULog path** and choose **Inspect log**. The scrollable catalog
-lists every subscribed topic name/instance, including zero-record subscriptions;
-**Has data only** and a substring filter narrow it. Counts refer to observed `D`
-records, **not valid measurements**. Time ranges are optional integer microseconds;
-`null` means unknown. Format-only/nested definitions are available separately.
-Container information, parameters, strings, syncs and dropouts are counts, not
-topic rows. Dropout durations are summarized but do not invalidate a timeline.
-
-Choose compatible telemetry instances or **None**, then **Import selected
-telemetry**. Inspection changes only pending discovery, not playback or offset.
-Failed inspection retains the old catalog/selections; failed import retains all
-active streams and offset. Successful whole-log import replaces the entire stream
-set atomically, clears an unselected old stream, and resets offset once. The
-earliest selected sample is the origin; the ULog header timestamp is metadata only.
-**Inspected (pending)** and **Active single-log import** are separate labels. Unload clears single-log provenance; pending discovery remains.
+In the Telemetry section of the GUI's **Playback** tab, enter a **ULog path**
+and choose **Open** (or step through a folder's logs with the **ULogs** arrows).
+The GUI imports the same default instance-0 streams as startup; to list a
+log's topics or try other instances use `zig build check-ulog` (above).
+A failed import retains all active streams and offset. A successful import
+replaces the entire stream set atomically, clears streams the new log lacks,
+and resets the offset once. The earliest selected sample is the origin; the
+ULog header timestamp is metadata only.
 
 All profiles require scalar `uint64_t timestamp`:
 
@@ -434,9 +426,12 @@ previously loaded data and the offset intact.
 
 Lookup holds the latest sample without interpolation; the last duplicate wins.
 Outside each stream's range, for invalid/non-finite measurements, or when the
-held sample is more than 500 ms old, that indicator shows **No telemetry**.
-All seven indicators have independent availability. The stick overlay uses Mode 2:
-left yaw/throttle, right roll/pitch.
+held sample is more than 500 ms old, that value shows `--` in the
+**Instruments** window (hover it for the reason); kinds absent from the log are
+hidden. Every indicator has independent availability. The compact window shows
+both sticks (Mode 2: left yaw/throttle, right roll/pitch) beside the artificial
+horizon, the current values in a grid, the GPS flight path, and a collapsed
+flight summary; it sizes itself to its content.
 
 ```sh
 zig build -Doptimize=ReleaseSafe
@@ -453,21 +448,18 @@ after 15 seconds; it checks lifecycle, not pixels or interactions.
 
 ## Manual smoke-test checklist
 
-- Inspect a log without compatible telemetry: catalog is still usable.
-- Inspect another log while paused with a nonzero offset: active telemetry/offset stay unchanged.
-- Select a nonzero instance explicitly or None, import, and verify absent streams are cleared.
-- Fail inspection/import (bad schema, changed file, appended data): previous state stays intact.
-- Check zero-record topic labels, has-data/name filters, definitions and warning display.
-- Unload telemetry: active provenance is cleared but pending inspection remains.
+- Open a log without compatible telemetry: an error is shown and the previous telemetry stays.
+- Open another log that lacks some streams: those indicators are cleared.
+- Fail an import (bad schema, changed file, appended data): previous state stays intact.
 - Run `zig build run -- --smoke-test --ulog flight.ulg video.mp4` for lifecycle coverage.
 - Open a `.ulg` file or a log-only folder without a video: the telemetry scrubber
-  appears, seeks keys and graph click/drag move it, and the overlay and flight
+  appears, seeks keys and graph click/drag move it, and the Instruments window and flight
   path follow; loading a video afterwards returns seeking to the video.
 
 - Open an MP4 via the CLI or **Video path** and **Open**, including a spaced path.
-- The main window has **Playback**, **Telemetry** and **Display** tabs: video
-  path and transport/review controls; ULog import and offset controls; the
-  graphs toggle and UI scale. Switching tabs preserves the selection and each
+- The main window has **Playback**, **Export** and **Display** tabs: video
+  path, transport/review controls, ULog import, offset and file-name sync;
+  the export inputs, button and progress; the graphs toggle and UI scale. Switching tabs preserves the selection and each
   tab's state; the folder path stays above the tabs and **Quit** below them.
 - The video is correctly oriented and letterboxed rather than stretched.
 - The Ulog Syncer panel stays visible and interactive over the video.
@@ -496,7 +488,7 @@ after 15 seconds; it checks lifecycle, not pixels or interactions.
 - Import a ULog; verify the selected indicators display data where available.
 - While paused, offset edits change telemetry without moving the video.
 - Seek forward/backward; telemetry follows mpv's reported position.
-- Unload/reload sources; the common origin is recomputed and offset resets.
+- Import another log; the common origin is recomputed and offset resets.
 - Resize, minimize, and restore preserve rendering during pause and playback.
 - **Quit** and the native window close control exit cleanly.
 
@@ -531,7 +523,7 @@ nonblocking, allowing video rendering and control on the main GL thread.
 - `src/telemetry/log_source.zig`: transactional pending discovery/selection and active provenance
 - `src/telemetry/lookup.zig`: checked time conversion and binary-search queries
 - `src/telemetry/session.zig`: source ownership, transactional reloads and offset
-- `src/telemetry/ui.zig`: ULog import/offset controls and seven-indicator overlay
+- `src/telemetry/ui.zig`: ULog import/offset controls and the compact Instruments window
 - `src/sync_name.zig`: video file-name encoding/parsing of the ULog and offset, with unit tests
 - `src/telemetry_tests.zig`: headless unit-test root
 - `src/export/`: `--export`. `run.zig` (checks, frame loop, signals, cleanup),
