@@ -11,6 +11,7 @@ const Args = @import("../args.zig").Args;
 const Folder = @import("../folder.zig");
 const encoder = @import("encoder.zig");
 const range = @import("range.zig");
+const hud = @import("hud.zig");
 
 pub const PrepareError = error{
     ExportNeedsVideoFile,
@@ -123,6 +124,9 @@ pub const RunError = error{
     OutputTooLarge,
     EncoderFailed,
     EncoderStartFailed,
+    ImguiContextCreationFailed,
+    ImguiOpenGLInitializationFailed,
+    FontLoadFailed,
 } || std.mem.Allocator.Error;
 
 const State = struct {
@@ -277,6 +281,20 @@ pub fn run(options: Options) RunError!Summary {
     const pixels = try options.gpa.alloc(u8, @as(usize, size.width) * size.height * 4);
     defer options.gpa.free(pixels);
 
+    // ImGui only as a draw-list renderer: no platform backend, no windows.
+    const imgui = c.ImGui_CreateContext(null) orelse return error.ImguiContextCreationFailed;
+    defer c.ImGui_DestroyContext(imgui);
+    const imgui_io = c.ImGui_GetIO();
+    imgui_io.*.IniFilename = null;
+    imgui_io.*.LogFilename = null;
+    imgui_io.*.DisplaySize = .{ .x = @floatFromInt(size.width), .y = @floatFromInt(size.height) };
+    imgui_io.*.DisplayFramebufferScale = .{ .x = 1, .y = 1 };
+    imgui_io.*.DeltaTime = @floatCast(1.0 / fps);
+    const font = try hud.loadFont(imgui_io.*.Fonts);
+    if (!c.cImGui_ImplOpenGL3_InitEx("#version 330 core")) return error.ImguiOpenGLInitializationFailed;
+    defer c.cImGui_ImplOpenGL3_Shutdown();
+    const hud_rect: hud.Rect = .{ .x = 0, .y = 0, .w = @floatFromInt(size.width), .h = @floatFromInt(size.height) };
+
     // D/E. seek and first frame. Seeking even to 0 makes mpv deliver the first
     // frame anew, now into the FBO.
     const restarts = player.playback_restarts;
@@ -319,6 +337,16 @@ pub fn run(options: Options) RunError!Summary {
         var stuck: u32 = 0;
         while (range.includes(r, pts)) {
             if (interrupted()) break :loop .interrupted;
+            // mpv render -> bindFbo -> ImGui render -> readback, for every frame.
+            c.cImGui_ImplOpenGL3_NewFrame();
+            c.ImGui_NewFrame();
+            hud.draw(c.ImGui_GetForegroundDrawList(), font, hud_rect, .{
+                .snapshot = options.workspace.session.snapshot(pts),
+                .log_time_s = pts + options.workspace.session.offset_seconds,
+            });
+            c.ImGui_Render();
+            gl.bindFbo(fbo);
+            c.cImGui_ImplOpenGL3_RenderDrawData(c.ImGui_GetDrawData());
             gl.readPixels(fbo, pixels);
             enc.writeFrame(pixels) catch |err| break :loop switch (err) {
                 error.BrokenPipe => .broken_pipe,
