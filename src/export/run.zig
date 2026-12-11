@@ -333,6 +333,9 @@ pub fn run(options: Options) RunError!Summary {
     var last_pts = first_pts;
     var frames: u64 = 0;
     const loop_start = now();
+    const expected = range.expectedFrames(r, fps);
+    const progress_interval_s = 2;
+    var next_progress = loop_start + progress_interval_s;
     const outcome: union(enum) { done, interrupted, broken_pipe, failed: RunError } = loop: {
         var stuck: u32 = 0;
         while (range.includes(r, pts)) {
@@ -354,6 +357,15 @@ pub fn run(options: Options) RunError!Summary {
             };
             frames += 1;
             last_pts = pts;
+            const t = now();
+            if (t >= next_progress) {
+                next_progress = t + progress_interval_s;
+                const elapsed = t - loop_start;
+                const rate = @as(f64, @floatFromInt(frames)) / elapsed;
+                const eta: ?f64 = if (rate > 0 and expected > frames) @as(f64, @floatFromInt(expected - frames)) / rate else if (expected <= frames) 0 else null;
+                var buf: [160]u8 = undefined;
+                std.log.info("{s}", .{range.formatProgress(&buf, frames, expected, pts, rate, eta)});
+            }
             const last = pts;
             while (true) {
                 if (!player.frameStep()) break :loop .{ .failed = error.VideoLoadFailed };
@@ -395,7 +407,8 @@ pub fn run(options: Options) RunError!Summary {
             return .{ .frames = frames, .first_pts = first_pts, .last_pts = last_pts, .wall_seconds = now() - wall_start };
         },
         .interrupted => {
-            _ = enc.finish() catch {};
+            // With --to, -shortest already ends the output at the last frame.
+            _ = (if (options.to_seconds != null) enc.finish() else enc.interrupt()) catch {};
             std.log.warn("export: interrupted after {d} frames; partial output kept: {s}", .{ frames, options.output_path });
             return error.Interrupted;
         },

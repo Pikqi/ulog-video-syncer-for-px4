@@ -32,10 +32,15 @@ pub fn expectedFrames(r: Range, fps: f64) u64 {
 /// exported frame rather than the requested `from`.
 pub const AudioWindow = struct { start: ?f64, duration: ?f64 };
 
+/// Extra audio past `to`: ffmpeg's -shortest drops video frames when the audio
+/// ends first (the last frame lasts past `to`), and cuts the surplus audio at
+/// the video's end itself.
+pub const audio_tail_s: f64 = 1;
+
 pub fn audioWindow(first_pts: f64, r: Range, to_given: bool) AudioWindow {
     return .{
         .start = if (first_pts < 1e-3) null else first_pts,
-        .duration = if (to_given) r.to - @max(first_pts, 0) else null,
+        .duration = if (to_given) r.to - @max(first_pts, 0) + audio_tail_s else null,
     };
 }
 
@@ -99,7 +104,7 @@ test "audio window follows the first frame" {
     const r: Range = .{ .from = 30, .to = 35 };
     const w = audioWindow(30.004189, r, true);
     try std.testing.expectEqual(@as(f64, 30.004189), w.start.?);
-    try std.testing.expectApproxEqAbs(@as(f64, 4.995811), w.duration.?, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 5.995811), w.duration.?, 1e-9);
     const whole = audioWindow(0.0005, .{ .from = 0, .to = 157 }, false);
     try std.testing.expect(whole.start == null and whole.duration == null);
 }

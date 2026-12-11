@@ -24,8 +24,12 @@ pub const Options = struct {
 /// get a `file:` prefix so a leading `-` or a `:` cannot read as an option or
 /// protocol. `setparams` tags the frames BT.709: ffmpeg 9 propagates the
 /// raw input's unspecified primaries/transfer over the -color_* output
-/// options otherwise. No `-shortest`: it drops the last video frames (the
-/// audio is already cut to the range with -t), and frames must stay 1:1.
+/// options otherwise. With an audio duration (--to) `-shortest` ends the
+/// output with the video, also after Ctrl-C; the caller makes that window
+/// longer than the video, since -shortest drops video frames when the audio
+/// ends first. Without one (to the end) the source's own audio may end first,
+/// so there is no -shortest and an interrupt stops ffmpeg with SIGINT instead
+/// (Encoder.interrupt).
 pub fn buildArgv(arena: std.mem.Allocator, o: Options) ![]const []const u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(arena, &.{ o.ffmpeg, "-hide_banner", "-loglevel", "warning", "-nostats", "-n" });
@@ -52,8 +56,9 @@ pub fn buildArgv(arena: std.mem.Allocator, o: Options) ![]const []const u8 {
         "-color_trc",       "bt709",
         "-color_range",     "tv",
         "-c:a",             "copy",
-        "-movflags",        "+faststart",
     });
+    if (o.audio_duration_s != null) try argv.append(arena, "-shortest");
+    try argv.appendSlice(arena, &.{ "-movflags", "+faststart" });
     try argv.append(arena, try std.fmt.allocPrint(arena, "file:{s}", .{o.output_path}));
     return argv.items;
 }
@@ -120,6 +125,16 @@ pub const Encoder = struct {
         return self.child.wait(self.io);
     }
 
+    /// For an interrupted export without -shortest: closes stdin, then sends
+    /// SIGINT so ffmpeg stops reading the source's audio near the last frame
+    /// and finalizes the file (a frame still queued inside ffmpeg may be
+    /// dropped). Closing stdin alone would copy the audio to the source's end.
+    pub fn interrupt(self: *Encoder) !std.process.Child.Term {
+        self.closeInput();
+        if (self.child.id) |pid| std.posix.kill(pid, .INT) catch {};
+        return self.child.wait(self.io);
+    }
+
     /// Closes stdin, sends SIGTERM and waits.
     pub fn abort(self: *Encoder) void {
         self.closeInput();
@@ -136,7 +151,7 @@ test "argv matches the reference command" {
         .fps = 29.79604,
         .source_path = "/v/a.mp4",
         .audio_start_s = 30.004189,
-        .audio_duration_s = 4.995811,
+        .audio_duration_s = 5.995811,
         .output_path = "/o/out.mp4",
     });
     const expected = [_][]const u8{
@@ -159,7 +174,7 @@ test "argv matches the reference command" {
         "-ss",
         "30.004189",
         "-t",
-        "4.995811",
+        "5.995811",
         "-i",
         "file:/v/a.mp4",
         "-map",
@@ -186,6 +201,7 @@ test "argv matches the reference command" {
         "tv",
         "-c:a",
         "copy",
+        "-shortest",
         "-movflags",
         "+faststart",
         "file:/o/out.mp4",
@@ -203,6 +219,7 @@ test "argv omits -ss from zero and -t without an end; paths are protected" {
         for (argv) |arg| {
             try std.testing.expect(!std.mem.eql(u8, arg, "-ss"));
             try std.testing.expect(!std.mem.eql(u8, arg, "-t"));
+            try std.testing.expect(!std.mem.eql(u8, arg, "-shortest"));
         }
         try std.testing.expectEqualStrings("file:-odd:name.mp4", argv[17]);
         try std.testing.expectEqualStrings("30.000000", argv[13]);
