@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # GLFW 3.4 (glfwGetPlatform) is required; Ubuntu 24.04 runners ship 3.3.
+    container: debian:trixie
+    steps:
+      - name: Install system dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git pkg-config libc6-dev libglfw3-dev libmpv-dev
+
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      # -Dcpu=baseline keeps the binary portable across CPUs of the same
+      # architecture instead of tuning it for the runner's CPU.
+      - name: Build
+        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline
+
+      - name: Rename binary
+        run: cp zig-out/bin/ulog_syncer "ulog_syncer-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ulog_syncer-*-linux-${{ matrix.arch }}
+          if-no-files-found: error
+
+  # One job creates the release so the matrix jobs do not race to create it.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ulog_syncer-*
+          generate_release_notes: true
