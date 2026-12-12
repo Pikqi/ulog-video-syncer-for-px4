@@ -25,7 +25,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git pkg-config libc6-dev libglfw3-dev libmpv-dev
+            ca-certificates git xz-utils pkg-config libc6-dev libglfw3-dev libmpv-dev
 
       - uses: actions/checkout@v4
 
