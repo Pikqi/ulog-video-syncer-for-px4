@@ -207,7 +207,7 @@ test "graph importer expands FIFO clock and nested ESC arrays across instances" 
     try std.testing.expectEqual(@as(usize, 2), source.graphs.count(.rpm));
     try std.testing.expectEqual(@as(u64, 1000000), session.origin_us);
     for (source.graphs.series.items) |s| {
-        if (s.group == .fifo_accel and std.mem.indexOf(u8, s.label, ": x ") != null) {
+        if (s.group == .fifo_accel and std.mem.find(u8, s.label, ": x ") != null) {
             try std.testing.expectEqual(@as(f32, -5), s.samples.items[0].value);
             try std.testing.expectEqual(@as(f32, 10), s.samples.items[1].value);
             try std.testing.expectEqual(@as(u64, 1000100), s.samples.items[1].timestamp_us);
@@ -353,7 +353,7 @@ test "ULog airspeed accepts newer PX4 airspeed_source schema" {
     defer c2.deinit();
     try std.testing.expect(!px4.compatible(.airspeed, &c2, 0));
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "test.ulg", .data = f.bytes.items });
-    const path = try std.fmt.allocPrint(Fixture.a, ".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
+    const path = try Fixture.a.print(".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
     defer Fixture.a.free(path);
     var catalog = try ulog.inspect(std.testing.io, Fixture.a, path, .{}, &d);
     defer catalog.deinit();
@@ -403,7 +403,7 @@ test "ULog extraction reordered fields duplicates invalid measurements allocatio
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "test.ulg", .data = f.bytes.items });
-    const path = try std.fmt.allocPrint(Fixture.a, ".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
+    const path = try Fixture.a.print(".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
     defer Fixture.a.free(path);
     try std.testing.checkAllAllocationFailures(Fixture.a, extractionAllocations, .{path});
     var d: ulog.Diagnostic = .{};
@@ -430,7 +430,7 @@ test "ULog discovery and imports preserve playback on inspection and import fail
     payload[12] = 1;
     try f.sample(9, &payload);
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "test.ulg", .data = f.bytes.items });
-    const path = try std.fmt.allocPrint(Fixture.a, ".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
+    const path = try Fixture.a.print(".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
     defer Fixture.a.free(path);
     var source: Source = .{};
     defer source.deinit(Fixture.a);
@@ -514,7 +514,7 @@ test "ULog selected decreasing timestamps and out of range axes fail without lea
     try f.sample(1, &sample);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const path = try std.fmt.allocPrint(Fixture.a, ".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
+    const path = try Fixture.a.print(".zig-cache/tmp/{s}/test.ulg", .{tmp.sub_path});
     defer Fixture.a.free(path);
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "test.ulg", .data = f.bytes.items });
     var d: ulog.Diagnostic = .{};

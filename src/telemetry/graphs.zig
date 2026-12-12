@@ -100,7 +100,7 @@ pub const default_selection = [_]Group{ .altitude, .roll, .pitch, .airspeed, .co
 /// Case-insensitive (ASCII) substring match for the graph filter. An empty
 /// query matches every title.
 pub fn matchesFilter(graph_title: []const u8, query: []const u8) bool {
-    return std.ascii.indexOfIgnoreCase(graph_title, query) != null;
+    return std.ascii.findIgnoreCase(graph_title, query) != null;
 }
 
 pub const Series = struct {

@@ -6,7 +6,7 @@ written in Zig.
 
 ## Requirements
 
-- **Zig 0.16.0**
+- **Zig 0.17.1**
 - Linux with a working graphical session and OpenGL 3.3-capable graphics driver
 - GLFW development headers/library (3.3 or newer) and `pkg-config`
 - libmpv development headers/library with the OpenGL render API
@@ -26,11 +26,15 @@ sudo pacman -S glfw mesa mpv pkgconf git
 ```
 
 Dear ImGui, its generated C bindings, and its OpenGL backend come from
-`tiawl/cimgui.zig`, pinned to the `zig-0.16.0` tag's commit. The matching GLFW
+`tiawl/cimgui.zig`, pinned to commit `0fd23eb` of its `stable` branch (Dear ImGui
+1.93.0, the last one declaring `minimum_zig_version` 0.17.0). The matching GLFW
 backend is compiled into this executable against **system GLFW**; GLFW is not
 built from source. ImGui uses its own OpenGL loader, while the application's
-three GL functions are loaded through `glfwGetProcAddress`. No binding
-regeneration or dependency updates are needed to build.
+three GL functions are loaded through `glfwGetProcAddress`. Zig code sees the
+GLFW, mpv and ImGui headers (`src/c.h`) through a `c` module generated at build
+time by the official `translate-c` package (pinned to its `zig-0.17.x` branch),
+since Zig 0.17 removed `@cImport`. No binding regeneration or dependency
+updates are needed to build.
 
 The dependency prints `Unspecified platform backend` during builds because its
 built-in source-GLFW option is intentionally unused. This is harmless: the build
@@ -42,7 +46,7 @@ validated in this milestone.
 
 ### Nix development shell
 
-On Linux (x86_64 or aarch64), the flake provides **Zig 0.16.0**, `pkg-config`,
+On Linux (x86_64 or aarch64), the flake provides **Zig 0.17.1**, `pkg-config`,
 Git, GLFW, libmpv, OpenGL libraries, GDB, LLDB, and `ffmpeg-headless` (ffmpeg
 and ffprobe with libx264, needed only by `--export`). `flake.lock` pins the package
 set; no system development packages are needed.

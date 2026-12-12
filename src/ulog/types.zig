@@ -29,8 +29,8 @@ pub const Diagnostic = struct {
         self.instance = instance;
     }
     pub fn formatMessage(self: Diagnostic, path: []const u8, err: anyerror, buffer: *[512:0]u8) void {
-        _ = std.fmt.bufPrintZ(buffer, "{s}: byte {d}, record {d}, topic '{s}'/{d}, field '{s}': {s}", .{ path, self.offset, self.record, std.mem.sliceTo(&self.topic, 0), self.instance, std.mem.sliceTo(&self.field, 0), @errorName(err) }) catch {
-            _ = std.fmt.bufPrintZ(buffer, "ULog byte {d}: {s} (diagnostic too long)", .{ self.offset, @errorName(err) }) catch unreachable;
+        _ = std.mem.printSentinel(buffer, "{s}: byte {d}, record {d}, topic '{s}'/{d}, field '{s}': {s}", .{ path, self.offset, self.record, std.mem.sliceTo(&self.topic, 0), self.instance, std.mem.sliceTo(&self.field, 0), @errorName(err) }, 0) catch {
+            _ = std.mem.printSentinel(buffer, "ULog byte {d}: {s} (diagnostic too long)", .{ self.offset, @errorName(err) }, 0) catch unreachable;
         };
     }
 };

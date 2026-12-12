@@ -26,7 +26,7 @@ pub const PrepareError = error{
 
 /// Rejects a folder or a .ulg before Workspace.startup, so nothing is scanned.
 pub fn checkSource(io: std.Io, path: []const u8) !void {
-    if (std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".ulg")) {
+    if (std.ascii.eqlIgnoreCase(std.Io.Dir.path.extension(path), ".ulg")) {
         std.log.err("--export needs a video file; '{s}' is a ULog (use --ulog)", .{path});
         return error.ExportNeedsVideoFile;
     }
@@ -71,7 +71,7 @@ pub fn prepare(workspace: *Workspace, options: Args, io: std.Io, gpa: std.mem.Al
             return err;
         },
     }
-    const dir = std.fs.path.dirname(output) orelse ".";
+    const dir = std.Io.Dir.path.dirname(output) orelse ".";
     const dir_ok = if (cwd.statFile(io, dir, .{})) |stat| stat.kind == .directory else |_| false;
     if (!dir_ok) {
         std.log.err("output directory does not exist: {s}", .{dir});
@@ -240,7 +240,7 @@ fn deleteOutput(io: std.Io, path: []const u8) void {
 fn logExit(term: std.process.Child.Term) void {
     switch (term) {
         .exited => |code| std.log.err("ffmpeg exited with code {d} (see its messages above)", .{code}),
-        .signal => |sig| std.log.err("ffmpeg was killed by signal {d}", .{@intFromEnum(sig)}),
+        .signal => |sig| std.log.err("ffmpeg was killed by signal {d}", .{@backingInt(sig)}),
         else => std.log.err("ffmpeg stopped abnormally", .{}),
     }
 }
@@ -322,7 +322,7 @@ pub fn run(options: Options) RunError!Summary {
     }
 
     const offset = options.workspace.session.offset_seconds;
-    const ulog = if (options.workspace.log_source.active_path) |p| std.fs.path.stem(p) else "-";
+    const ulog = if (options.workspace.log_source.active_path) |p| std.Io.Dir.path.stem(p) else "-";
     std.log.info("export: {s} -> {s}; {d}x{d} @ {d:.3} fps; video {d:.3}-{d:.3} s; offset {s}{d:.3} s ({s}); ULog {s}", .{ video, options.output_path, size.width, size.height, fps, r.from, r.to, if (offset < 0) "-" else "+", @abs(offset), switch (options.offset_source) {
         .filename => "filename",
         .option => "--offset",

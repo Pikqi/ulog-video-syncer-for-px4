@@ -26,7 +26,7 @@ pub const Files = struct {
     pub fn renameEntry(self: *Files, a: std.mem.Allocator, old: []const u8, new: []const u8) !bool {
         for (self.paths.items) |*entry| {
             if (!std.mem.eql(u8, entry.*, old)) continue;
-            const owned = try a.dupeZ(u8, new);
+            const owned = try a.dupeSentinel(u8, new, 0);
             a.free(entry.*);
             entry.* = owned;
             const current_entry = self.paths.items[self.index].ptr;
@@ -58,7 +58,7 @@ pub fn scan(io: std.Io, a: std.mem.Allocator, path: []const u8) !Folder {
     defer dir.close(io);
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const len = try dir.realPath(io, &buffer);
-    var result: Folder = .{ .path = try a.dupeZ(u8, buffer[0..len]) };
+    var result: Folder = .{ .path = try a.dupeSentinel(u8, buffer[0..len], 0) };
     errdefer result.deinit(a);
     var it = dir.iterate();
     while (try it.next(io)) |entry| {
@@ -68,11 +68,11 @@ pub fn scan(io: std.Io, a: std.mem.Allocator, path: []const u8) !Folder {
         else
             entry.kind;
         if (kind != .file) continue;
-        const ext = std.fs.path.extension(entry.name);
+        const ext = std.Io.Dir.path.extension(entry.name);
         const files = if (isUlogPath(entry.name)) &result.logs else if (isVideo(ext)) &result.videos else continue;
-        const joined = try std.fs.path.join(a, &.{ result.path.?, entry.name });
+        const joined = try std.Io.Dir.path.join(a, &.{ result.path.?, entry.name });
         defer a.free(joined);
-        const owned = try a.dupeZ(u8, joined);
+        const owned = try a.dupeSentinel(u8, joined, 0);
         errdefer a.free(owned);
         try files.paths.append(a, owned);
     }
@@ -82,7 +82,7 @@ pub fn scan(io: std.Io, a: std.mem.Allocator, path: []const u8) !Folder {
 }
 
 pub fn isUlogPath(path: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".ulg");
+    return std.ascii.eqlIgnoreCase(std.Io.Dir.path.extension(path), ".ulg");
 }
 
 fn lessThan(_: void, a: [:0]const u8, b: [:0]const u8) bool {
@@ -112,12 +112,12 @@ test "folder scanning filters files, sorts names and cycles independently" {
     defer folder.deinit(a);
     try std.testing.expectEqual(@as(usize, 2), folder.videos.paths.items.len);
     try std.testing.expectEqual(@as(usize, 2), folder.logs.paths.items.len);
-    try std.testing.expectEqualStrings("a.MOV", std.fs.path.basename(folder.videos.current().?));
-    try std.testing.expectEqualStrings("b video.mp4", std.fs.path.basename(folder.videos.step(false).?));
-    try std.testing.expectEqualStrings("a.MOV", std.fs.path.basename(folder.videos.step(true).?));
-    try std.testing.expectEqualStrings("a.ULG", std.fs.path.basename(folder.logs.current().?));
-    try std.testing.expectEqualStrings("z.ulg", std.fs.path.basename(folder.logs.step(true).?));
-    try std.testing.expectEqualStrings("a.ULG", std.fs.path.basename(folder.logs.step(true).?));
+    try std.testing.expectEqualStrings("a.MOV", std.Io.Dir.path.basename(folder.videos.current().?));
+    try std.testing.expectEqualStrings("b video.mp4", std.Io.Dir.path.basename(folder.videos.step(false).?));
+    try std.testing.expectEqualStrings("a.MOV", std.Io.Dir.path.basename(folder.videos.step(true).?));
+    try std.testing.expectEqualStrings("a.ULG", std.Io.Dir.path.basename(folder.logs.current().?));
+    try std.testing.expectEqualStrings("z.ulg", std.Io.Dir.path.basename(folder.logs.step(true).?));
+    try std.testing.expectEqualStrings("a.ULG", std.Io.Dir.path.basename(folder.logs.step(true).?));
     try std.testing.checkAllAllocationFailures(a, scanAndFree, .{path});
 }
 
@@ -141,7 +141,7 @@ test "renamed entries stay sorted and keep the cursor on the same file" {
     const a = std.testing.allocator;
     var files: Files = .{};
     defer files.deinit(a);
-    for ([_][]const u8{ "/v/a.mp4", "/v/b.mp4", "/v/c.mp4" }) |path| try files.paths.append(a, try a.dupeZ(u8, path));
+    for ([_][]const u8{ "/v/a.mp4", "/v/b.mp4", "/v/c.mp4" }) |path| try files.paths.append(a, try a.dupeSentinel(u8, path, 0));
     files.index = 0;
     try std.testing.expect(try files.renameEntry(a, "/v/a.mp4", "/v/d__log__off+1.000s.mp4"));
     try std.testing.expectEqualStrings("/v/d__log__off+1.000s.mp4", files.current().?);
@@ -179,5 +179,5 @@ test "empty and log-only folders are valid snapshots" {
     var logs = try scan(io, a, path);
     defer logs.deinit(a);
     try std.testing.expect(logs.videos.current() == null);
-    try std.testing.expectEqualStrings("only.ulg", std.fs.path.basename(logs.logs.current().?));
+    try std.testing.expectEqualStrings("only.ulg", std.Io.Dir.path.basename(logs.logs.current().?));
 }

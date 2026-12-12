@@ -31,7 +31,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       # -Dcpu=baseline keeps the binary portable across CPUs of the same
       # architecture instead of tuning it for the runner's CPU.

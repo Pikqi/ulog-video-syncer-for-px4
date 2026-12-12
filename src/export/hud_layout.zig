@@ -196,7 +196,7 @@ pub fn compute(output: Rect) Layout {
     const stick_y = y0 + H - m - stick_side * u;
     const defaults: Fonts = .{};
     var font: Fonts = undefined;
-    inline for (std.meta.fields(Fonts)) |f| @field(font, f.name) = @field(defaults, f.name) * u;
+    inline for (@typeInfo(Fonts).@"struct".field_names) |name| @field(font, name) = @field(defaults, name) * u;
     return .{
         .unit = u,
         .margin = m,
@@ -229,7 +229,7 @@ pub fn visibility(comptime T: type, r: types.Result(T)) Visibility {
 }
 
 fn print(buf: []u8, comptime format: []const u8, args: anytype) [:0]const u8 {
-    return std.fmt.bufPrintZ(buf, format, args) catch dash;
+    return std.mem.printSentinel(buf, format, args, 0) catch dash;
 }
 
 pub fn formatSpeed(buf: []u8, r: types.Result(f32)) [:0]const u8 {
@@ -311,7 +311,7 @@ pub fn formatMode(buf: []u8, r: types.Result(types.FlightMode)) ModeText {
     const name = types.flightModeName(v.nav_state);
     var name_buf: [32]u8 = undefined;
     const upper = if (std.mem.eql(u8, name, "Unknown/custom"))
-        std.fmt.bufPrint(&name_buf, "MODE {d}", .{v.nav_state}) catch unreachable
+        std.mem.print(&name_buf, "MODE {d}", .{v.nav_state}) catch unreachable
     else
         std.ascii.upperString(&name_buf, name);
     const armed: ?bool = switch (v.arming_state) {

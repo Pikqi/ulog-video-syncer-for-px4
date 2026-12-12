@@ -53,9 +53,9 @@ pub fn draw(self: *Widget, comptime T: type, stream: types.Stream(T), comptime v
         const f: f32 = @as(f32, @floatFromInt(i)) / 4;
         const y = b.y - height * f;
         c.ImDrawList_AddLine(draw_list, .{ .x = a.x, .y = y }, .{ .x = b.x, .y = y }, 0xff555555);
-        c.ImDrawList_AddText(draw_list, .{ .x = p.x, .y = y - 7 }, 0xffdddddd, std.fmt.bufPrintZ(&buffer, "{d:.2}", .{self.y_max * f}) catch unreachable);
+        c.ImDrawList_AddText(draw_list, .{ .x = p.x, .y = y - 7 }, 0xffdddddd, std.mem.printSentinel(&buffer, "{d:.2}", .{self.y_max * f}, 0) catch unreachable);
         const x = a.x + width * f;
-        c.ImDrawList_AddText(draw_list, .{ .x = @min(x, b.x - 65), .y = b.y + 6 }, 0xffdddddd, std.fmt.bufPrintZ(&buffer, "{d:.1}s", .{self.range.time(f)}) catch unreachable);
+        c.ImDrawList_AddText(draw_list, .{ .x = @min(x, b.x - 65), .y = b.y + 6 }, 0xffdddddd, std.mem.printSentinel(&buffer, "{d:.1}s", .{self.range.time(f)}, 0) catch unreachable);
     }
     c.ImDrawList_PushClipRect(draw_list, a, b, true);
     var previous: ?c.ImVec2 = null;

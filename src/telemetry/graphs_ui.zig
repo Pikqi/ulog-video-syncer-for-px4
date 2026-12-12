@@ -14,7 +14,7 @@ error_message: bool = false,
 
 fn initialSelection() [graphs.groups.len]bool {
     var result: [graphs.groups.len]bool = @splat(false);
-    for (graphs.default_selection) |group| result[@intFromEnum(group)] = true;
+    for (graphs.default_selection) |group| result[@backingInt(group)] = true;
     return result;
 }
 
@@ -41,7 +41,7 @@ pub fn render(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, revision: u64, 
                 c.ImGui_EndDisabled();
                 c.ImGui_SameLine();
                 var buf: [80]u8 = undefined;
-                c.ImGui_TextUnformatted(if (count == 0) "(required fields not logged)" else std.fmt.bufPrintZ(&buf, "({d} curves)", .{count}) catch unreachable);
+                c.ImGui_TextUnformatted(if (count == 0) "(required fields not logged)" else std.mem.printSentinel(&buf, "({d} curves)", .{count}, 0) catch unreachable);
             }
         }
         c.ImGui_EndChild();
@@ -133,8 +133,8 @@ fn drawGroup(self: *Ui, set: *graphs.Set, a: std.mem.Allocator, group: graphs.Gr
         const f: f32 = @as(f32, @floatFromInt(i)) / 4;
         const y = right.y - height * f;
         c.ImDrawList_AddLine(draw, .{ .x = left.x, .y = y }, .{ .x = right.x, .y = y }, 0xff555555);
-        c.ImDrawList_AddText(draw, .{ .x = p.x, .y = y - 7 * scale }, 0xffdddddd, std.fmt.bufPrintZ(&buffer, "{d:.2}", .{ymin + (ymax - ymin) * f}) catch unreachable);
-        c.ImDrawList_AddText(draw, .{ .x = @min(left.x + width * f, right.x - 65 * scale), .y = right.y + 6 }, 0xffdddddd, std.fmt.bufPrintZ(&buffer, "{d:.1}s", .{range.time(f)}) catch unreachable);
+        c.ImDrawList_AddText(draw, .{ .x = p.x, .y = y - 7 * scale }, 0xffdddddd, std.mem.printSentinel(&buffer, "{d:.2}", .{ymin + (ymax - ymin) * f}, 0) catch unreachable);
+        c.ImDrawList_AddText(draw, .{ .x = @min(left.x + width * f, right.x - 65 * scale), .y = right.y + 6 }, 0xffdddddd, std.mem.printSentinel(&buffer, "{d:.1}s", .{range.time(f)}, 0) catch unreachable);
     }
     c.ImDrawList_PushClipRect(draw, left, right, true);
     color_index = 0;

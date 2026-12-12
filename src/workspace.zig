@@ -43,7 +43,7 @@ pub fn deinit(self: *Workspace) void {
 /// Copies a path into a fixed buffer, truncating; the source may alias it.
 pub fn storePath(buffer: *PathBuffer, path: []const u8) void {
     const len = @min(path.len, buffer.len - 1);
-    std.mem.copyForwards(u8, buffer[0..len], path[0..len]);
+    @memmove(buffer[0..len], path[0..len]);
     buffer[len] = 0;
 }
 
@@ -107,7 +107,7 @@ pub fn openVideo(self: *Workspace, path: []const u8) bool {
 }
 
 fn setMessage(self: *Workspace, comptime format: []const u8, args: anytype) void {
-    _ = std.fmt.bufPrintZ(&self.message, format, args) catch {
+    _ = std.mem.printSentinel(&self.message, format, args, 0) catch {
         const truncated = "(message truncated)";
         @memcpy(self.message[0..truncated.len], truncated);
         self.message[truncated.len] = 0;
@@ -153,8 +153,8 @@ fn pinnedLogActive(self: *const Workspace) bool {
 
 /// `<stem>.ulg` beside the video first, then any scanned folder log with that stem.
 fn findFilenameLog(self: *const Workspace, video: []const u8, stem: []const u8, buffer: []u8) ?[]const u8 {
-    const dir = std.fs.path.dirname(video) orelse ".";
-    if (std.fmt.bufPrint(buffer, "{s}/{s}.ulg", .{ dir, stem })) |candidate| {
+    const dir = std.Io.Dir.path.dirname(video) orelse ".";
+    if (std.mem.print(buffer, "{s}/{s}.ulg", .{ dir, stem })) |candidate| {
         if (std.Io.Dir.cwd().statFile(self.io, candidate, .{})) |stat| {
             if (stat.kind == .file) return candidate;
         } else |_| {}
@@ -177,7 +177,7 @@ pub fn syncName(self: *const Workspace, video_loaded: bool, buffer: []u8) SyncNa
         error.InvalidOffset => "The offset is out of range for a file name",
         error.NoSpaceLeft => "The new file name would be too long",
     } };
-    if (std.mem.eql(u8, name, std.fs.path.basename(video))) return .{ .unavailable = "The video file name already holds this ULog and offset" };
+    if (std.mem.eql(u8, name, std.Io.Dir.path.basename(video))) return .{ .unavailable = "The video file name already holds this ULog and offset" };
     return .{ .name = name };
 }
 
@@ -195,7 +195,7 @@ pub fn saveSyncName(self: *Workspace, video_loaded: bool) bool {
     };
     const video = std.mem.sliceTo(&self.video_path, 0);
     var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const new_path = std.fmt.bufPrint(&path_buffer, "{s}{s}", .{ video[0 .. video.len - std.fs.path.basename(video).len], name }) catch {
+    const new_path = std.mem.print(&path_buffer, "{s}{s}", .{ video[0 .. video.len - std.Io.Dir.path.basename(video).len], name }) catch {
         self.setMessage("Not renamed: the new path would be too long", .{});
         return false;
     };
@@ -238,7 +238,7 @@ test "filename sync without its log keeps the offset and reports why" {
     ws.session.offset_seconds = 2;
     try std.testing.expect(ws.openVideo("/nonexistent-dir/v__missing_log__off+1.500s.mp4"));
     try std.testing.expectEqual(@as(f64, 2), ws.session.offset_seconds);
-    try std.testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(&ws.message, 0), "not found") != null);
+    try std.testing.expect(std.mem.find(u8, std.mem.sliceTo(&ws.message, 0), "not found") != null);
 }
 
 test "pinned --ulog wins over the filename log; matching stems take the offset" {
@@ -248,7 +248,7 @@ test "pinned --ulog wins over the filename log; matching stems take the offset" 
     storePath(&ws.pinned_log, "logs/pinned.ulg");
     _ = ws.openVideo("v__other__off+1.000s.mp4");
     try std.testing.expectEqual(@as(f64, 0), ws.session.offset_seconds);
-    try std.testing.expect(std.mem.indexOf(u8, std.mem.sliceTo(&ws.message, 0), "takes precedence") != null);
+    try std.testing.expect(std.mem.find(u8, std.mem.sliceTo(&ws.message, 0), "takes precedence") != null);
     _ = ws.openVideo("v__pinned__off-0.250s.mp4");
     try std.testing.expectEqual(@as(f64, -0.25), ws.session.offset_seconds);
 }
@@ -291,7 +291,7 @@ test "startup rejects a failing explicit log and a seek without a video" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "only.ulg", .data = "" });
     const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", ws.allocator);
     defer ws.allocator.free(dir);
-    const log = try std.fs.path.join(ws.allocator, &.{ dir, "only.ulg" });
+    const log = try std.Io.Dir.path.join(ws.allocator, &.{ dir, "only.ulg" });
     defer ws.allocator.free(log);
     try std.testing.expectError(error.NoVideoForStartupSeek, ws.startup(.{ .path = log, .start_seconds = 1 }));
 }

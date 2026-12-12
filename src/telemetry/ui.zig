@@ -15,13 +15,13 @@ fn drawLog(session: *const Session, source: *const LogSource, log_path: *[4096:0
     const open = c.ImGui_Button("Open##ulog");
     var buffer: [1024]u8 = undefined;
     if (source.active_path) |path| {
-        c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "Active: {s}", .{std.fs.path.basename(path)}) catch "Active ULog (long name)");
+        c.ImGui_TextUnformatted(std.mem.printSentinel(&buffer, "Active: {s}", .{std.Io.Dir.path.basename(path)}, 0) catch "Active ULog (long name)");
         // Path and per-stream sample counts stay one hover away.
         if (c.ImGui_BeginItemTooltip()) {
-            c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "{s}", .{path}) catch "(long path)");
+            c.ImGui_TextUnformatted(std.mem.printSentinel(&buffer, "{s}", .{path}, 0) catch "(long path)");
             inline for (types.kinds) |kind| {
                 if (@field(session, @tagName(kind))) |stream| {
-                    c.ImGui_TextDisabled("%s", (std.fmt.bufPrintZ(&buffer, "{s}: {d} samples", .{ @tagName(kind), stream.samples.len }) catch unreachable).ptr);
+                    c.ImGui_TextDisabled("%s", (std.mem.printSentinel(&buffer, "{s}: {d} samples", .{ @tagName(kind), stream.samples.len }, 0) catch unreachable).ptr);
                 }
             }
             c.ImGui_EndTooltip();
@@ -123,7 +123,7 @@ fn drawValues(snapshot: types.Snapshot) void {
 }
 
 fn fmtZ(buffer: []u8, comptime format: []const u8, args: anytype) [*:0]const u8 {
-    const text: [:0]const u8 = std.fmt.bufPrintZ(buffer, format, args) catch "...";
+    const text: [:0]const u8 = std.mem.printSentinel(buffer, format, args, 0) catch "...";
     return text.ptr;
 }
 
@@ -234,7 +234,7 @@ fn attitudeIndicator(result: types.Result(types.Attitude), k: f32) void {
         const ground = horizon.ground(v.roll, v.pitch);
         var points: [8]c.ImVec2 = undefined;
         for (ground.points[0..ground.len], 0..) |point, i| points[i] = screen(center, point, k);
-        if (ground.len >= 3) c.ImDrawList_AddConvexPolyFilled(draw, &points, @intCast(ground.len), 0xff365f8b);
+        if (ground.len >= 3) c.ImDrawList_AddConvexPolyFilled(draw, &points, @intCast(ground.len), 0xff365f8b, 0);
         // Long horizon line is scissored to the instrument rectangle.
         c.ImDrawList_AddLine(draw, screen(center, horizon.transform(.{ .x = -400, .y = 0 }, v.roll, v.pitch), k), screen(center, horizon.transform(.{ .x = 400, .y = 0 }, v.roll, v.pitch), k), 0xffffffff);
         var degrees: i32 = -80;
@@ -248,7 +248,7 @@ fn attitudeIndicator(result: types.Result(types.Attitude), k: f32) void {
             // 10-degree labels would overlap.
             if (!major) continue;
             var label: [16]u8 = undefined;
-            const text = std.fmt.bufPrintZ(&label, "{d}", .{degrees}) catch unreachable;
+            const text = std.mem.printSentinel(&label, "{d}", .{degrees}, 0) catch unreachable;
             c.ImDrawList_AddText(draw, screen(center, horizon.transform(.{ .x = half + 6, .y = y - 10 }, v.roll, v.pitch), k), 0xffffffff, text);
         }
         // Fixed bank scale; pointer rotates with the horizon.
@@ -262,7 +262,7 @@ fn attitudeIndicator(result: types.Result(types.Attitude), k: f32) void {
             screen(center, horizon.transform(.{ .x = 7, .y = -59 }, v.roll, 0), k),
             screen(center, horizon.transform(.{ .x = -7, .y = -59 }, v.roll, 0), k),
         };
-        c.ImDrawList_AddConvexPolyFilled(draw, &pointer, pointer.len, 0xff40eaff);
+        c.ImDrawList_AddConvexPolyFilled(draw, &pointer, pointer.len, 0xff40eaff, 0);
         // Aircraft stays fixed: wings and center reference, independent of yaw.
         c.ImDrawList_AddRectFilled(draw, screen(center, .{ .x = -55, .y = -3 }, k), screen(center, .{ .x = -15, .y = 3 }, k), 0xff40eaff);
         c.ImDrawList_AddRectFilled(draw, screen(center, .{ .x = 15, .y = -3 }, k), screen(center, .{ .x = 55, .y = 3 }, k), 0xff40eaff);

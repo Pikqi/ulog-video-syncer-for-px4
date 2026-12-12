@@ -34,7 +34,7 @@ pub fn inspect(self: *Source, io: std.Io, a: std.mem.Allocator, path: []const u8
     if (self.catalog) |*old| old.deinit();
     self.catalog = next;
     self.selection = selection;
-    _ = std.fmt.bufPrintZ(&self.message, "Inspection complete; playback unchanged.", .{}) catch unreachable;
+    _ = std.mem.printSentinel(&self.message, "Inspection complete; playback unchanged.", .{}, 0) catch unreachable;
     return true;
 }
 pub fn importSelected(self: *Source, io: std.Io, session: *Session) bool {

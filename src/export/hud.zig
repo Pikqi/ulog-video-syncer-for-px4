@@ -66,7 +66,7 @@ const Ctx = struct {
         const a: c.ImVec2 = .{ .x = r.x, .y = r.y };
         const b: c.ImVec2 = .{ .x = r.right(), .y = r.bottom() };
         c.ImDrawList_AddRectFilledEx(self.dl, a, b, L.colors.panel_bg, rounding, 0);
-        c.ImDrawList_AddRectEx(self.dl, a, b, L.colors.panel_border, rounding, 0, self.l.s(L.border_thickness));
+        c.ImDrawList_AddRectEx(self.dl, a, b, L.colors.panel_border, rounding, self.l.s(L.border_thickness), 0);
     }
 };
 
@@ -146,7 +146,7 @@ fn drawMinimap(ctx: Ctx, view: *const PathView, target_us: ?u64, current: types.
         }
         if (previous) |old| {
             const color = if (i < flown) L.colors.path_flown else L.colors.path_ahead;
-            c.ImDrawList_AddLineEx(ctx.dl, Ctx.v(old), Ctx.v(point), color, t);
+            c.ImDrawList_AddLineEx(ctx.dl, Ctx.v(old), Ctx.v(point), color, t, 0);
         }
         previous = point;
     }
@@ -180,7 +180,7 @@ fn drawSpeeds(ctx: Ctx, ias: types.Result(f32), gs: types.Result(f32)) void {
     }
     if (show_gs) {
         var line: [48]u8 = undefined;
-        const row = std.fmt.bufPrint(&line, "GS {s} m/s", .{L.formatSpeed(&buf, gs)}) catch "GS";
+        const row = std.mem.print(&line, "GS {s} m/s", .{L.formatSpeed(&buf, gs)}) catch "GS";
         ctx.text(l.font.secondary, p.x + pad, p.y + l.s(L.secondary_row_y), if (gs == .available) L.colors.value else L.colors.unavailable, row);
     }
 }
@@ -217,16 +217,16 @@ fn drawHorizon(ctx: Ctx, r: types.Result(types.Attitude)) void {
             const ground = horizon.ground(att.roll, att.pitch);
             var points: [8]c.ImVec2 = undefined;
             for (ground.points[0..ground.len], 0..) |p, i| points[i] = Ctx.v(L.horizonPoint(box, p));
-            if (ground.len >= 3) c.ImDrawList_AddConvexPolyFilled(ctx.dl, &points, @intCast(ground.len), L.colors.ground);
+            if (ground.len >= 3) c.ImDrawList_AddConvexPolyFilled(ctx.dl, &points, @intCast(ground.len), L.colors.ground, 0);
             const hp = struct {
                 fn at(bx: L.Rect, x: f32, y: f32, roll: f32, pitch: f32) c.ImVec2 {
                     return Ctx.v(L.horizonPoint(bx, horizon.transform(.{ .x = x, .y = y }, roll, pitch)));
                 }
             }.at;
-            c.ImDrawList_AddLineEx(ctx.dl, hp(box, -400, 0, att.roll, att.pitch), hp(box, 400, 0, att.roll, att.pitch), L.colors.value, l.s(L.horizon_line_thickness));
+            c.ImDrawList_AddLineEx(ctx.dl, hp(box, -400, 0, att.roll, att.pitch), hp(box, 400, 0, att.roll, att.pitch), L.colors.value, l.s(L.horizon_line_thickness), 0);
             for (L.ladder_degrees) |deg| {
                 const y = -deg * horizon.pixels_per_degree;
-                c.ImDrawList_AddLineEx(ctx.dl, hp(box, -L.ladder_half_width, y, att.roll, att.pitch), hp(box, L.ladder_half_width, y, att.roll, att.pitch), L.colors.label, l.s(L.ladder_line_thickness));
+                c.ImDrawList_AddLineEx(ctx.dl, hp(box, -L.ladder_half_width, y, att.roll, att.pitch), hp(box, L.ladder_half_width, y, att.roll, att.pitch), L.colors.label, l.s(L.ladder_line_thickness), 0);
             }
             // Bank pointer rotates with roll; the aircraft symbol is fixed.
             var pointer = [_]c.ImVec2{
@@ -234,7 +234,7 @@ fn drawHorizon(ctx: Ctx, r: types.Result(types.Attitude)) void {
                 hp(box, L.bank_pointer_half_width, L.bank_pointer_base_y, att.roll, 0),
                 hp(box, -L.bank_pointer_half_width, L.bank_pointer_base_y, att.roll, 0),
             };
-            c.ImDrawList_AddConvexPolyFilled(ctx.dl, &pointer, pointer.len, L.colors.accent);
+            c.ImDrawList_AddConvexPolyFilled(ctx.dl, &pointer, pointer.len, L.colors.accent, 0);
             const hh = L.aircraft_bar_half_height * k;
             c.ImDrawList_AddRectFilled(ctx.dl, .{ .x = center.x - L.aircraft_bar_outer * k, .y = center.y - hh }, .{ .x = center.x - L.aircraft_bar_inner * k, .y = center.y + hh }, L.colors.accent);
             c.ImDrawList_AddRectFilled(ctx.dl, .{ .x = center.x + L.aircraft_bar_inner * k, .y = center.y - hh }, .{ .x = center.x + L.aircraft_bar_outer * k, .y = center.y + hh }, L.colors.accent);
@@ -246,7 +246,7 @@ fn drawHorizon(ctx: Ctx, r: types.Result(types.Attitude)) void {
             ctx.textCentered(l.font.value, center.x, center.y - l.font.value / 2, L.colors.unavailable, L.dash);
         },
     }
-    c.ImDrawList_AddRectEx(ctx.dl, a, b, L.colors.panel_border, 0, 0, l.s(L.border_thickness));
+    c.ImDrawList_AddRectEx(ctx.dl, a, b, L.colors.panel_border, 0, l.s(L.border_thickness), 0);
     var buf: [32]u8 = undefined;
     ctx.textCentered(l.font.secondary, l.heading_center_x, l.heading_y, if (r == .available) L.colors.value else L.colors.unavailable, L.formatHeading(&buf, r));
 }
@@ -267,8 +267,8 @@ fn drawSticks(ctx: Ctx, r: types.Result(types.Sticks)) void {
         const cy = box.y + box.h / 2;
         const t = l.s(L.stick_line_thickness);
         const inset = l.s(L.panel_padding);
-        c.ImDrawList_AddLineEx(ctx.dl, .{ .x = cx, .y = box.y + inset }, .{ .x = cx, .y = box.bottom() - inset }, L.colors.stick_cross, t);
-        c.ImDrawList_AddLineEx(ctx.dl, .{ .x = box.x + inset, .y = cy }, .{ .x = box.right() - inset, .y = cy }, L.colors.stick_cross, t);
+        c.ImDrawList_AddLineEx(ctx.dl, .{ .x = cx, .y = box.y + inset }, .{ .x = cx, .y = box.bottom() - inset }, L.colors.stick_cross, t, 0);
+        c.ImDrawList_AddLineEx(ctx.dl, .{ .x = box.x + inset, .y = cy }, .{ .x = box.right() - inset, .y = cy }, L.colors.stick_cross, t, 0);
         if (dots) |d| c.ImDrawList_AddCircleFilled(ctx.dl, Ctx.v(d[i]), l.s(L.stick_dot_radius), L.colors.accent, 20);
     }
 }

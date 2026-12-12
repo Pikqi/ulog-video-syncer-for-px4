@@ -36,20 +36,20 @@ pub fn buildArgv(arena: std.mem.Allocator, o: Options) ![]const []const u8 {
     try argv.appendSlice(arena, &.{
         "-f",          "rawvideo",
         "-pix_fmt",    "rgba",
-        "-video_size", try std.fmt.allocPrint(arena, "{d}x{d}", .{ o.width, o.height }),
-        "-framerate",  try std.fmt.allocPrint(arena, "{d:.6}", .{o.fps}),
+        "-video_size", try arena.print("{d}x{d}", .{ o.width, o.height }),
+        "-framerate",  try arena.print("{d:.6}", .{o.fps}),
         "-i",          "pipe:0",
     });
-    if (o.audio_start_s) |start| if (start > 0) try argv.appendSlice(arena, &.{ "-ss", try std.fmt.allocPrint(arena, "{d:.6}", .{start}) });
-    if (o.audio_duration_s) |duration| try argv.appendSlice(arena, &.{ "-t", try std.fmt.allocPrint(arena, "{d:.6}", .{duration}) });
-    try argv.appendSlice(arena, &.{ "-i", try std.fmt.allocPrint(arena, "file:{s}", .{o.source_path}) });
+    if (o.audio_start_s) |start| if (start > 0) try argv.appendSlice(arena, &.{ "-ss", try arena.print("{d:.6}", .{start}) });
+    if (o.audio_duration_s) |duration| try argv.appendSlice(arena, &.{ "-t", try arena.print("{d:.6}", .{duration}) });
+    try argv.appendSlice(arena, &.{ "-i", try arena.print("file:{s}", .{o.source_path}) });
     try argv.appendSlice(arena, &.{
         "-map",             "0:v:0",
         "-map",             "1:a?",
         "-vf",              video_filter,
         "-c:v",             "libx264",
         "-preset",          o.preset,
-        "-crf",             try std.fmt.allocPrint(arena, "{d}", .{o.crf}),
+        "-crf",             try arena.print("{d}", .{o.crf}),
         "-pix_fmt",         "yuv420p",
         "-colorspace",      "bt709",
         "-color_primaries", "bt709",
@@ -59,7 +59,7 @@ pub fn buildArgv(arena: std.mem.Allocator, o: Options) ![]const []const u8 {
     });
     if (o.audio_duration_s != null) try argv.append(arena, "-shortest");
     try argv.appendSlice(arena, &.{ "-movflags", "+faststart" });
-    try argv.append(arena, try std.fmt.allocPrint(arena, "file:{s}", .{o.output_path}));
+    try argv.append(arena, try arena.print("file:{s}", .{o.output_path}));
     return argv.items;
 }
 
@@ -73,7 +73,7 @@ pub fn probe(io: std.Io, gpa: std.mem.Allocator) ProbeError!void {
     };
     defer gpa.free(encoders.stdout);
     defer gpa.free(encoders.stderr);
-    if (std.mem.indexOf(u8, encoders.stdout, " libx264 ") == null) return error.FfmpegMissingLibx264;
+    if (std.mem.find(u8, encoders.stdout, " libx264 ") == null) return error.FfmpegMissingLibx264;
     const version = std.process.run(gpa, io, .{ .argv = &.{ "ffmpeg", "-version" } }) catch return;
     defer gpa.free(version.stdout);
     defer gpa.free(version.stderr);

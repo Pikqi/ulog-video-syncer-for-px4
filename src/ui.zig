@@ -82,8 +82,8 @@ fn drawSyncName(self: *Ui, player: *const Player, workspace: *Workspace) void {
     c.ImGui_EndDisabled();
     var line: [std.Io.Dir.max_path_bytes + 32]u8 = undefined;
     const text: [:0]const u8 = switch (result) {
-        .name => |name| std.fmt.bufPrintZ(&line, "Rename to: {s}", .{name}) catch "New name (long)",
-        .unavailable => |reason| std.fmt.bufPrintZ(&line, "{s}", .{reason}) catch "Unavailable",
+        .name => |name| std.mem.printSentinel(&line, "Rename to: {s}", .{name}, 0) catch "New name (long)",
+        .unavailable => |reason| std.mem.printSentinel(&line, "{s}", .{reason}, 0) catch "Unavailable",
     };
     c.ImGui_SetItemTooltip("%s", text.ptr);
 }
@@ -94,7 +94,7 @@ const color_warn: c.ImVec4 = .{ .x = 1, .y = 0.8, .z = 0.35, .w = 1 };
 
 /// Formats for an ImGui "%s" argument; a too long text becomes "...".
 fn fmtZ(buffer: []u8, comptime format: []const u8, args: anytype) [*:0]const u8 {
-    const text: [:0]const u8 = std.fmt.bufPrintZ(buffer, format, args) catch "...";
+    const text: [:0]const u8 = std.mem.printSentinel(buffer, format, args, 0) catch "...";
     return text.ptr;
 }
 
@@ -203,7 +203,7 @@ fn exportRow(label: [*:0]const u8, path: ?[]const u8, buffer: []u8) void {
 
 /// A file name with its full path in the tooltip.
 fn pathCell(path: []const u8, buffer: []u8) void {
-    c.ImGui_TextUnformatted(fmtZ(buffer, "{s}", .{std.fs.path.basename(path)}));
+    c.ImGui_TextUnformatted(fmtZ(buffer, "{s}", .{std.Io.Dir.path.basename(path)}));
     c.ImGui_SetItemTooltip("%s", fmtZ(buffer, "{s}", .{path}));
 }
 
@@ -268,6 +268,9 @@ pub fn initStyle(self: *Ui) void {
     style.*.FrameRounding = 3;
     style.*.GrabRounding = 2;
     style.*.PopupRounding = 3;
+    // ImGui 1.93's dark theme made window backgrounds opaque; keep the
+    // video visible through them as with the earlier theme (alpha 0.94).
+    style.*.Colors[c.ImGuiCol_WindowBg].w = 0.94;
     self.default_style = style.*;
 }
 
@@ -444,7 +447,7 @@ fn drawVideoControls(self: *Ui, player: *Player) void {
     c.ImGui_SameLine();
     var buffer: [128]u8 = undefined;
     const time = if (player.position != null and player.duration != null)
-        std.fmt.bufPrintZ(&buffer, "{d:.2} / {d:.2} s", .{ player.position.?, player.duration.? }) catch unreachable
+        std.mem.printSentinel(&buffer, "{d:.2} / {d:.2} s", .{ player.position.?, player.duration.? }, 0) catch unreachable
     else
         "--";
     c.ImGui_TextUnformatted(time);
@@ -454,11 +457,11 @@ fn drawVideoControls(self: *Ui, player: *Player) void {
     }
 
     var speed_buffer: [32]u8 = undefined;
-    const speed_label = std.fmt.bufPrintZ(&speed_buffer, "{d:.2}x", .{player.speed}) catch unreachable;
+    const speed_label = std.mem.printSentinel(&speed_buffer, "{d:.2}x", .{player.speed}, 0) catch unreachable;
     if (c.ImGui_BeginCombo("Speed", speed_label, 0)) {
         for (playback.speed_steps) |speed| {
             var label_buffer: [32]u8 = undefined;
-            const label = std.fmt.bufPrintZ(&label_buffer, "{d:.2}x", .{speed}) catch unreachable;
+            const label = std.mem.printSentinel(&label_buffer, "{d:.2}x", .{speed}, 0) catch unreachable;
             if (c.ImGui_SelectableEx(label, player.speed == speed, 0, .{ .x = 0, .y = 0 })) player.setSpeed(speed);
         }
         c.ImGui_EndCombo();
@@ -478,7 +481,7 @@ fn drawScaleControls(self: *Ui) void {
     c.ImGui_PushID("scale");
     defer c.ImGui_PopID();
     var buffer: [48]u8 = undefined;
-    c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "UI scale {d:.2}x", .{self.ui_scale}) catch unreachable);
+    c.ImGui_TextUnformatted(std.mem.printSentinel(&buffer, "UI scale {d:.2}x", .{self.ui_scale}, 0) catch unreachable);
     c.ImGui_SameLine();
     if (c.ImGui_Button("-")) self.scaleDown();
     c.ImGui_SameLine();
@@ -503,7 +506,7 @@ fn drawReviewControls(self: *Ui) void {
     if (c.ImGui_Button("+5 s")) self.nudgeReview(5);
     c.ImGui_SameLine();
     var buffer: [96]u8 = undefined;
-    c.ImGui_TextUnformatted(std.fmt.bufPrintZ(&buffer, "{d:.2} / {d:.2} s", .{ self.review_position, self.review_duration }) catch unreachable);
+    c.ImGui_TextUnformatted(std.mem.printSentinel(&buffer, "{d:.2} / {d:.2} s", .{ self.review_position, self.review_duration }, 0) catch unreachable);
 }
 
 fn drawGraphs(self: *Ui, player: *Player, workspace: *Workspace, position: ?f64) void {
@@ -547,7 +550,7 @@ fn drawFileArrows(label: [*:0]const u8, id: [*:0]const u8, files: *Folder.Files,
     c.ImGui_SameLine();
     var buffer: [512]u8 = undefined;
     c.ImGui_TextUnformatted(if (files.current()) |path|
-        std.fmt.bufPrintZ(&buffer, "{d}/{d}: {s}", .{ files.index + 1, files.paths.items.len, std.fs.path.basename(path) }) catch "Selected file (long name)"
+        std.mem.printSentinel(&buffer, "{d}/{d}: {s}", .{ files.index + 1, files.paths.items.len, std.Io.Dir.path.basename(path) }, 0) catch "Selected file (long name)"
     else
         "No matching files");
     return selected;

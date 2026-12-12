@@ -47,6 +47,10 @@ tail_count: usize = 0,
 pending: [line_capacity]u8 = undefined,
 pending_len: usize = 0,
 pending_overflow: bool = false,
+/// Position inside an ANSI escape sequence, which may span reads. Zig colors
+/// std.log output even on a pipe when CLICOLOR_FORCE is set in the
+/// environment the export inherits; colors are dropped before parsing.
+escape: enum { none, esc, csi } = .none,
 
 pub const Request = struct {
     video: []const u8,
@@ -65,18 +69,18 @@ pub const max_output_number = 999;
 /// use; the loaded video's own name is always skipped, so the source is never
 /// a candidate. Pure apart from `taken`.
 pub fn outputPath(buffer: []u8, video: []const u8, ulog: []const u8, taken: anytype) OutputError![]const u8 {
-    const stem = std.fs.path.stem(std.fs.path.basename(ulog));
+    const stem = std.Io.Dir.path.stem(std.Io.Dir.path.basename(ulog));
     if (stem.len == 0) return error.InvalidUlogName;
-    const dir = std.fs.path.dirname(video);
+    const dir = std.Io.Dir.path.dirname(video);
     var number: u32 = 1;
     while (number <= max_output_number) : (number += 1) {
         var suffix: [16]u8 = undefined;
-        const tail = if (number == 1) "" else std.fmt.bufPrint(&suffix, "-{d}", .{number}) catch unreachable;
+        const tail = if (number == 1) "" else std.mem.print(&suffix, "-{d}", .{number}) catch unreachable;
         const path = (if (dir) |d|
-            std.fmt.bufPrint(buffer, "{s}/{s}{s}.mp4", .{ d, stem, tail })
+            std.mem.print(buffer, "{s}/{s}{s}.mp4", .{ d, stem, tail })
         else
-            std.fmt.bufPrint(buffer, "{s}{s}.mp4", .{ stem, tail })) catch return error.NameTooLong;
-        if (std.mem.eql(u8, std.fs.path.basename(path), std.fs.path.basename(video))) continue;
+            std.mem.print(buffer, "{s}{s}.mp4", .{ stem, tail })) catch return error.NameTooLong;
+        if (std.mem.eql(u8, std.Io.Dir.path.basename(path), std.Io.Dir.path.basename(video))) continue;
         if (!taken.exists(path)) return path;
     }
     return error.NoFreeName;
@@ -96,7 +100,7 @@ pub const FileSystem = struct {
 /// relative path meaning the same file.
 fn pathArg(buffer: []u8, path: []const u8) ![]const u8 {
     if (path.len == 0 or path[0] != '-') return path;
-    return std.fmt.bufPrint(buffer, "./{s}", .{path});
+    return std.mem.print(buffer, "./{s}", .{path});
 }
 
 pub const ArgvBuffers = struct {
@@ -118,7 +122,7 @@ pub fn buildArgv(b: *ArgvBuffers, exe: []const u8, output: []const u8, request: 
         "--ulog",
         try pathArg(&b.ulog, request.ulog),
         "--offset",
-        try std.fmt.bufPrint(&b.offset, "{d:.6}", .{request.offset_seconds}),
+        try std.mem.print(&b.offset, "{d:.6}", .{request.offset_seconds}),
         "--",
         request.video,
     };
@@ -158,7 +162,7 @@ pub fn dismiss(self: *ExportJob) void {
 }
 
 fn setSummary(self: *ExportJob, comptime format: []const u8, args: anytype) void {
-    if (std.fmt.bufPrint(&self.summary, format, args)) |text| {
+    if (std.mem.print(&self.summary, format, args)) |text| {
         self.summary_len = text.len;
     } else |_| {
         const truncated = "(message truncated)";
@@ -227,7 +231,7 @@ fn failOutput(self: *ExportJob, err: OutputError, ulog: []const u8) void {
     switch (err) {
         error.InvalidUlogName => self.fail("The ULog name gives no output name: '{s}'", .{ulog}),
         error.NameTooLong => self.fail("The output path would be too long", .{}),
-        error.NoFreeName => self.fail("No free output name: '{s}.mp4' and -2 .. -{d} all exist beside the video; delete or move some", .{ std.fs.path.stem(std.fs.path.basename(ulog)), max_output_number }),
+        error.NoFreeName => self.fail("No free output name: '{s}.mp4' and -2 .. -{d} all exist beside the video; delete or move some", .{ std.Io.Dir.path.stem(std.Io.Dir.path.basename(ulog)), max_output_number }),
     }
 }
 
@@ -256,7 +260,7 @@ fn exited(self: *ExportJob) bool {
     var info = std.mem.zeroes(linux.siginfo_t);
     const rc = linux.waitid(.PID, pid, &info, linux.W.EXITED | linux.W.NOHANG | linux.W.NOWAIT, null);
     if (linux.errno(rc) != .SUCCESS) return true;
-    return @intFromEnum(info.signo) != 0;
+    return @backingInt(info.signo) != 0;
 }
 
 fn drain(self: *ExportJob) void {
@@ -269,9 +273,26 @@ fn drain(self: *ExportJob) void {
     }
 }
 
-/// Splits stderr bytes into lines; a line longer than the buffer is cut.
+/// Splits stderr bytes into lines without ANSI escape sequences; a line
+/// longer than the buffer is cut.
 pub fn feed(self: *ExportJob, bytes: []const u8) void {
     for (bytes) |byte| {
+        switch (self.escape) {
+            .none => if (byte == 0x1b) {
+                self.escape = .esc;
+                continue;
+            },
+            // ESC [ starts a CSI sequence; any other ESC pair is dropped.
+            .esc => {
+                self.escape = if (byte == '[') .csi else .none;
+                continue;
+            },
+            // A CSI sequence ends with a byte in 0x40..0x7e ('m' for colors).
+            .csi => {
+                if (byte >= 0x40 and byte <= 0x7e) self.escape = .none;
+                continue;
+            },
+        }
         if (byte == '\n') {
             self.handleLine(self.pending[0..self.pending_len]);
             self.pending_len = 0;
@@ -325,13 +346,13 @@ pub fn parseProgress(message: []const u8) ?Progress {
     const prefix = "export: ";
     if (!std.mem.startsWith(u8, message, prefix)) return null;
     var rest = message[prefix.len..];
-    const slash = std.mem.indexOfScalar(u8, rest, '/') orelse return null;
+    const slash = std.mem.findScalar(u8, rest, '/') orelse return null;
     const frames = std.fmt.parseInt(u64, rest[0..slash], 10) catch return null;
     rest = rest[slash + 1 ..];
-    const space = std.mem.indexOf(u8, rest, " frames (") orelse return null;
+    const space = std.mem.find(u8, rest, " frames (") orelse return null;
     const expected = std.fmt.parseInt(u64, rest[0..space], 10) catch return null;
     rest = rest[space + " frames (".len ..];
-    const percent_end = std.mem.indexOf(u8, rest, "%)") orelse return null;
+    const percent_end = std.mem.find(u8, rest, "%)") orelse return null;
     const percent = std.fmt.parseInt(u8, rest[0..percent_end], 10) catch return null;
     return .{ .frames = frames, .expected = expected, .percent = @min(percent, 100) };
 }
@@ -341,7 +362,7 @@ pub fn parseDone(message: []const u8) ?u64 {
     const prefix = "export: done, ";
     if (!std.mem.startsWith(u8, message, prefix)) return null;
     const rest = message[prefix.len..];
-    const end = std.mem.indexOf(u8, rest, " frames") orelse return null;
+    const end = std.mem.find(u8, rest, " frames") orelse return null;
     return std.fmt.parseInt(u64, rest[0..end], 10) catch null;
 }
 
@@ -380,7 +401,7 @@ fn settle(self: *ExportJob, io: std.Io, term: std.process.Child.Term) void {
             },
             else => self.fail("Export failed (exit code {d})", .{code}),
         },
-        .signal => |sig| self.fail("Export was killed by signal {d}", .{@intFromEnum(sig)}),
+        .signal => |sig| self.fail("Export was killed by signal {d}", .{@backingInt(sig)}),
         else => self.fail("Export stopped abnormally", .{}),
     }
 }
@@ -444,6 +465,15 @@ test "argv passes the output, log, exact offset and video" {
     for (expected, argv) |e, a| try std.testing.expectEqualStrings(e, a);
 }
 
+test "stderr lines: ANSI colors (CLICOLOR_FORCE) are dropped, also across reads" {
+    var job: ExportJob = .{};
+    job.feed("\x1b[32m\x1b[1minfo\x1b[0m\x1b[2m\x1b[1m: \x1b[0mexport: 110/4695 frames (2%), video 3.66 s, 54.8 fps, ETA 0:01:24\n\x1b[31m\x1b");
+    try std.testing.expectEqual(Progress{ .frames = 110, .expected = 4695, .percent = 2 }, job.progress.?);
+    try std.testing.expectEqualStrings("info: export: 110/4695 frames (2%), video 3.66 s, 54.8 fps, ETA 0:01:24", job.tailLine(0));
+    job.feed("[1merror\x1b[0m: ffmpeg not found on PATH\n");
+    try std.testing.expectEqualStrings("ffmpeg not found on PATH", job.errorText());
+}
+
 test "stderr lines: progress, errors, done and a bounded tail" {
     var job: ExportJob = .{};
     job.feed("info: export: 12/4695 frames (0%), video 0.40 s, 3.1 fps, ETA 0:24:52\nerror: output");
@@ -457,7 +487,7 @@ test "stderr lines: progress, errors, done and a bounded tail" {
     try std.testing.expectEqualStrings("error: output already exists", job.tailLine(1));
     for (0..30) |i| {
         var line: [32]u8 = undefined;
-        job.feed(try std.fmt.bufPrint(&line, "line {d}\n", .{i}));
+        job.feed(try std.mem.print(&line, "line {d}\n", .{i}));
     }
     try std.testing.expectEqual(@as(usize, tail_lines), job.tail_count);
     try std.testing.expectEqualStrings("line 10", job.tailLine(0));
@@ -498,7 +528,7 @@ test "a child run: success, failure with error lines, a numbered name when taken
     var dir_buffer: [path_capacity]u8 = undefined;
     const dir = dir_buffer[0..try tmp.dir.realPathFile(io, ".", &dir_buffer)];
     var video_buffer: [path_capacity]u8 = undefined;
-    const video = try std.fmt.bufPrint(&video_buffer, "{s}/v.mp4", .{dir});
+    const video = try std.mem.print(&video_buffer, "{s}/v.mp4", .{dir});
     var job: ExportJob = .{};
 
     var exe_buffer: [path_capacity]u8 = undefined;
@@ -533,7 +563,7 @@ test "cancel sends SIGINT; exit 130 reports the kept partial output" {
     var dir_buffer: [path_capacity]u8 = undefined;
     const dir = dir_buffer[0..try tmp.dir.realPathFile(io, ".", &dir_buffer)];
     var video_buffer: [path_capacity]u8 = undefined;
-    const video = try std.fmt.bufPrint(&video_buffer, "{s}/v.mp4", .{dir});
+    const video = try std.mem.print(&video_buffer, "{s}/v.mp4", .{dir});
     // $2 is the output path; the script writes it and exits 130 on SIGINT.
     var exe_buffer: [path_capacity]u8 = undefined;
     const exe = try fakeExe(tmp, &exe_buffer, "slow.sh", "#!/bin/sh\ntrap 'echo partial > \"$2\"; exit 130' INT\necho 'info: started' >&2\nwhile :; do sleep 0.05; done\n");

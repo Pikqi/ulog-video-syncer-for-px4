@@ -73,7 +73,7 @@ pub fn chooseFps(container_fps: ?f64, estimated_vf_fps: ?f64) f64 {
 /// `h:mm:ss`.
 pub fn formatDuration(buf: []u8, seconds: f64) []const u8 {
     const total: u64 = if (seconds > 0 and std.math.isFinite(seconds)) @intFromFloat(@round(seconds)) else 0;
-    return std.fmt.bufPrint(buf, "{d}:{d:0>2}:{d:0>2}", .{ total / 3600, total / 60 % 60, total % 60 }) catch buf[0..0];
+    return std.mem.print(buf, "{d}:{d:0>2}:{d:0>2}", .{ total / 3600, total / 60 % 60, total % 60 }) catch buf[0..0];
 }
 
 /// One progress line. The percentage stops at 99 until the export finishes
@@ -82,7 +82,7 @@ pub fn formatProgress(buf: []u8, frames: u64, expected: u64, pts: f64, fps_wall:
     const percent: u64 = if (expected == 0) 0 else @min(99, frames * 100 / expected);
     var eta_buf: [32]u8 = undefined;
     const eta = if (eta_s) |s| formatDuration(&eta_buf, s) else "?";
-    return std.fmt.bufPrint(buf, "export: {d}/{d} frames ({d}%), video {d:.2} s, {d:.1} fps, ETA {s}", .{ frames, expected, percent, pts, fps_wall, eta }) catch buf[0..0];
+    return std.mem.print(buf, "export: {d}/{d} frames ({d}%), video {d:.2} s, {d:.1} fps, ETA {s}", .{ frames, expected, percent, pts, fps_wall, eta }) catch buf[0..0];
 }
 
 test "range defaults, clamps the end and rejects an empty range" {

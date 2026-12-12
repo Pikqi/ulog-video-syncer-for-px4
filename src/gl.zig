@@ -37,8 +37,9 @@ fn load(comptime T: type, name: [*:0]const u8) !T {
 
 pub fn init() !Gl {
     var gl: Gl = undefined;
-    inline for (@typeInfo(Gl).@"struct".fields) |field| {
-        @field(gl, field.name) = try load(field.type, comptime glName(field.name));
+    const info = @typeInfo(Gl).@"struct";
+    inline for (info.field_names, info.field_types) |name, T| {
+        @field(gl, name) = try load(T, comptime glName(name));
     }
     return gl;
 }

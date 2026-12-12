@@ -33,17 +33,17 @@ pub const EncodeError = error{ InvalidUlogStem, InvalidOffset, NoSpaceLeft };
 /// Parses a file name (a basename or a path; only the basename is used).
 /// Returns null for names without a well-formed suffix.
 pub fn parse(name: []const u8) ?Parsed {
-    const base = std.fs.path.basename(name);
+    const base = std.Io.Dir.path.basename(name);
     // Without an extension, ".ddds" of the offset looks like one.
-    return parseStem(base, std.fs.path.extension(base)) orelse parseStem(base, "");
+    return parseStem(base, std.Io.Dir.path.extension(base)) orelse parseStem(base, "");
 }
 
 fn parseStem(base: []const u8, extension: []const u8) ?Parsed {
     const stem = base[0 .. base.len - extension.len];
-    const off = std.mem.lastIndexOf(u8, stem, marker) orelse return null;
+    const off = std.mem.findLast(u8, stem, marker) orelse return null;
     const offset_ms = parseOffset(stem[off + marker.len ..]) orelse return null;
     const head = stem[0..off];
-    const split = std.mem.lastIndexOf(u8, head, separator) orelse return null;
+    const split = std.mem.findLast(u8, head, separator) orelse return null;
     const ulog_stem = head[split + separator.len ..];
     const video_stem = head[0..split];
     if (video_stem.len == 0 or !validUlogStem(ulog_stem)) return null;
@@ -60,7 +60,7 @@ fn parseOffset(text: []const u8) ?i64 {
     };
     if (text[text.len - 1] != 's') return null;
     const number = text[1 .. text.len - 1];
-    const dot = std.mem.indexOfScalar(u8, number, '.') orelse return null;
+    const dot = std.mem.findScalar(u8, number, '.') orelse return null;
     const integer = number[0..dot];
     const fraction = number[dot + 1 ..];
     if (integer.len == 0 or integer.len > max_integer_digits or fraction.len != 3) return null;
@@ -78,13 +78,13 @@ fn parseOffset(text: []const u8) ?i64 {
 
 pub fn validUlogStem(stem: []const u8) bool {
     return stem.len > 0 and stem[0] != '_' and stem[stem.len - 1] != '_' and
-        std.mem.indexOf(u8, stem, separator) == null and std.mem.indexOfScalar(u8, stem, '/') == null;
+        std.mem.find(u8, stem, separator) == null and std.mem.findScalar(u8, stem, '/') == null;
 }
 
 /// The ULog file name without its extension, as encoded in video names.
 pub fn ulogStem(path: []const u8) []const u8 {
-    const base = std.fs.path.basename(path);
-    return base[0 .. base.len - std.fs.path.extension(base).len];
+    const base = std.Io.Dir.path.basename(path);
+    return base[0 .. base.len - std.Io.Dir.path.extension(base).len];
 }
 
 /// Rounds an offset to the encoded millisecond resolution.
@@ -98,12 +98,12 @@ pub fn offsetMilliseconds(offset_seconds: f64) EncodeError!i64 {
 pub fn encode(buffer: []u8, video_name: []const u8, ulog_stem: []const u8, offset_seconds: f64) EncodeError![]const u8 {
     if (!validUlogStem(ulog_stem)) return error.InvalidUlogStem;
     const ms = try offsetMilliseconds(offset_seconds);
-    const base = std.fs.path.basename(video_name);
+    const base = std.Io.Dir.path.basename(video_name);
     const old = parse(base);
-    const extension = if (old) |o| o.extension else std.fs.path.extension(base);
+    const extension = if (old) |o| o.extension else std.Io.Dir.path.extension(base);
     const video_stem = if (old) |o| o.video_stem else base[0 .. base.len - extension.len];
     const magnitude = @abs(ms);
-    return std.fmt.bufPrint(buffer, "{s}" ++ separator ++ "{s}" ++ marker ++ "{c}{d}.{d:0>3}s{s}", .{
+    return std.mem.print(buffer, "{s}" ++ separator ++ "{s}" ++ marker ++ "{c}{d}.{d:0>3}s{s}", .{
         video_stem, ulog_stem, @as(u8, if (ms < 0) '-' else '+'), magnitude / 1000, magnitude % 1000, extension,
     });
 }

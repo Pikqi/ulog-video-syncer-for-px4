@@ -76,7 +76,7 @@ fn sourcesChanged(self: *Session) void {
     }
     self.origin_us = origin orelse 0;
     self.offset_seconds = 0;
-    _ = std.fmt.bufPrintZ(&self.message, "Telemetry sources changed; offset reset to zero.", .{}) catch unreachable;
+    _ = std.mem.printSentinel(&self.message, "Telemetry sources changed; offset reset to zero.", .{}, 0) catch unreachable;
 }
 
 pub fn snapshot(self: *const Session, position: ?f64) types.Snapshot {

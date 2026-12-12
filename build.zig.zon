@@ -2,11 +2,15 @@
     .name = .ulog_syncer,
     .version = "0.0.0",
     .fingerprint = 0xeddd5240bbaed3b5, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .cimgui_zig = .{
-            .url = "git+https://github.com/tiawl/cimgui.zig?ref=zig-0.16.0#80a2af71acb84a9c3d0ef904e3da989c407589dd",
-            .hash = "cimgui_zig-1.0.0-2XubkkvOvwAVHKlV3TlmvxEWffNz-Xcds0NWMmC2m5UI",
+            .url = "git+https://github.com/tiawl/cimgui.zig?ref=stable#0fd23eb597cb347ae2aeabefc271c60007b51fe1",
+            .hash = "cimgui_zig-1.0.0-2XubkicxzAAZI-hd_-8CZgHCT-aOPRH73wt3XzzsZpki",
+        },
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c?ref=zig-0.17.x#cfac21f3199b2b02ce3fd7db652aa456421fe4ab",
+            .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
         },
     },
     .paths = .{

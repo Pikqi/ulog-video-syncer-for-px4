@@ -93,7 +93,7 @@ pub fn deinit(self: *Player) void {
 
 fn check(self: *Player, result: c_int) bool {
     if (result >= 0) return true;
-    _ = std.fmt.bufPrintZ(&self.error_buffer, "mpv: {s}", .{c.mpv_error_string(result)}) catch unreachable;
+    _ = std.mem.printSentinel(&self.error_buffer, "mpv: {s}", .{c.mpv_error_string(result)}, 0) catch unreachable;
     std.log.err("{s}", .{self.errorMessage()});
     return false;
 }
@@ -149,7 +149,7 @@ pub fn increaseSpeed(self: *Player) void {
 pub fn seekAbsolute(self: *Player, seconds: f64) void {
     if (!self.loaded or !self.seekable) return;
     var buffer: [64]u8 = undefined;
-    const value = std.fmt.bufPrintZ(&buffer, "{d:.6}", .{playback.clampSeek(seconds, self.duration)}) catch unreachable;
+    const value = std.mem.printSentinel(&buffer, "{d:.6}", .{playback.clampSeek(seconds, self.duration)}, 0) catch unreachable;
     var args = [_][*c]const u8{ "seek", value, "absolute+exact", null };
     _ = self.check(c.mpv_command_async(self.handle, 0, &args));
 }

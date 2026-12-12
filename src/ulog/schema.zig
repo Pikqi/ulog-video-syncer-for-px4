@@ -8,7 +8,7 @@ fn identifier(s: []const u8) bool {
 }
 
 pub fn add(catalog: *t.Catalog, definition: []const u8) !void {
-    const colon = std.mem.indexOfScalar(u8, definition, ':') orelse return error.MalformedFormat;
+    const colon = std.mem.findScalar(u8, definition, ':') orelse return error.MalformedFormat;
     const name = definition[0..colon];
     if (!identifier(name)) return error.MalformedFormat;
     if (catalog.schemaId(name)) |id| {
@@ -25,13 +25,13 @@ pub fn add(catalog: *t.Catalog, definition: []const u8) !void {
             if (parts.peek() != null) return error.MalformedFormat;
             continue;
         }
-        const space = std.mem.indexOfScalar(u8, part, ' ') orelse return error.MalformedFormat;
+        const space = std.mem.findScalar(u8, part, ' ') orelse return error.MalformedFormat;
         const field_name = part[space + 1 ..];
         if (!identifier(field_name)) return error.MalformedFormat;
         for (fields.items) |f| if (std.mem.eql(u8, f.name, field_name)) return error.DuplicateField;
         var type_name = part[0..space];
         var array: ?usize = null;
-        if (std.mem.indexOfScalar(u8, type_name, '[')) |bracket| {
+        if (std.mem.findScalar(u8, type_name, '[')) |bracket| {
             if (type_name[type_name.len - 1] != ']') return error.MalformedFormat;
             array = std.fmt.parseInt(usize, type_name[bracket + 1 .. type_name.len - 1], 10) catch return error.MalformedFormat;
             if (array.? == 0) return error.MalformedFormat;
@@ -57,7 +57,12 @@ fn resolve(c: *t.Catalog, id: usize, depth: usize) anyerror!t.Layout {
     if (depth >= c.limits.nesting) return error.NestingLimit;
     s.resolving = true;
     defer s.resolving = false;
-    errdefer |err| s.failure = err;
+    return resolveFields(c, s, depth) catch |err| {
+        s.failure = err;
+        return err;
+    };
+}
+fn resolveFields(c: *t.Catalog, s: *t.Schema, depth: usize) anyerror!t.Layout {
     var size: usize = 0;
     var minimum: usize = 0;
     for (s.fields) |*f| {

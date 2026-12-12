@@ -1,3 +1,1 @@
-pub const bindings = @cImport({
-    @cInclude("c.h");
-});
+pub const bindings = @import("c");

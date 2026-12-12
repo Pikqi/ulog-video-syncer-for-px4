@@ -15,7 +15,7 @@
           runtimeLibraries = with pkgs; [ glfw mpv libglvnd ];
         in
         {
-          default = assert pkgs.zig.version == "0.16.0";
+          default = assert pkgs.zig.version == "0.17.1";
             pkgs.mkShell {
               packages = with pkgs; [ zig pkg-config git gdb lldb ffmpeg-headless ];
               buildInputs = runtimeLibraries;

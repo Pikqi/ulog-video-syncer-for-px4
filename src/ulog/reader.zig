@@ -51,7 +51,7 @@ pub fn scan(reader: *std.Io.Reader, c: *t.Catalog, consumer: anytype, d: *t.Diag
             },
             'F' => try schema.add(c, p),
             'A' => {
-                if (p.len < 4 or std.mem.indexOfScalar(u8, p[3..], 0) != null) return error.MalformedSubscription;
+                if (p.len < 4 or std.mem.findScalar(u8, p[3..], 0) != null) return error.MalformedSubscription;
                 const msg_id = try decode.integer(u16, p, 1);
                 if (active[msg_id] != null) return error.ConflictingSubscription;
                 if (c.subscriptions.items.len >= c.limits.subscriptions) return error.SubscriptionLimit;
@@ -69,7 +69,7 @@ pub fn scan(reader: *std.Io.Reader, c: *t.Catalog, consumer: anytype, d: *t.Diag
                 }
                 const topic = &c.topics.items[topic_id.?];
                 d.setTopic(topic.name, topic.multi_id);
-                if (std.mem.indexOfScalar(u16, topic.subscription_ids.items, msg_id) == null) try topic.subscription_ids.append(c.arena.allocator(), msg_id);
+                if (std.mem.findScalar(u16, topic.subscription_ids.items, msg_id) == null) try topic.subscription_ids.append(c.arena.allocator(), msg_id);
                 active[msg_id] = c.subscriptions.items.len;
                 try c.subscriptions.append(c.arena.allocator(), .{ .msg_id = msg_id, .topic = topic_id.? });
             },
@@ -115,8 +115,8 @@ pub fn scan(reader: *std.Io.Reader, c: *t.Catalog, consumer: anytype, d: *t.Diag
                 const key_len: usize = p[prefix];
                 if (key_len == 0 or key_len > p.len - prefix - 1) return error.MalformedMetadata;
                 const key = p[prefix + 1 .. prefix + 1 + key_len];
-                const space = std.mem.indexOfScalar(u8, key, ' ') orelse return error.MalformedMetadata;
-                if (space == 0 or space + 1 == key.len or std.mem.indexOfScalar(u8, key, 0) != null) return error.MalformedMetadata;
+                const space = std.mem.findScalar(u8, key, ' ') orelse return error.MalformedMetadata;
+                if (space == 0 or space + 1 == key.len or std.mem.findScalar(u8, key, 0) != null) return error.MalformedMetadata;
                 const value = p[prefix + 1 + key_len ..];
                 if (std.meta.stringToEnum(t.Primitive, key[0..space])) |primitive| {
                     if (value.len != primitive.width()) return error.MalformedMetadata;

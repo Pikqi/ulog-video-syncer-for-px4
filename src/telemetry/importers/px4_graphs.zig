@@ -160,7 +160,7 @@ const Extractor = struct {
     fn add(self: *@This(), c: *ulog.Catalog, topic: usize, rule: Rule, label: []const u8, primitive: ulog.types.Primitive, offset: usize, other: usize, bit: u6) !void {
         if (self.set.series.items.len >= 4096) return error.TooManyGraphSeries;
         const t = c.topics.items[topic];
-        const name = try std.fmt.allocPrintSentinel(self.a, "{s}/{d}: {s}{s} (x{d})", .{ t.name, t.multi_id, label, if (rule.transform == .scalar) "" else " / " ++ "derived", rule.scale }, 0);
+        const name = try self.a.printSentinel("{s}/{d}: {s}{s} (x{d})", .{ t.name, t.multi_id, label, if (rule.transform == .scalar) "" else " / " ++ "derived", rule.scale }, 0);
         errdefer self.a.free(name);
         try self.bindings.append(self.a, .{ .topic = topic, .series = self.set.series.items.len, .primitive = primitive, .offset = offset, .other = other, .transform = rule.transform, .scale = rule.scale, .bit = bit });
         try self.set.series.append(self.a, .{ .group = rule.group, .label = name, .step = rule.step });
@@ -292,9 +292,9 @@ fn discover(e: *Extractor, c: *ulog.Catalog, topic: usize, id: usize, base: usiz
         for (0..(field.array orelse 1)) |index| {
             var buf: [256]u8 = undefined;
             const path = if (field.array != null)
-                try std.fmt.bufPrint(&buf, "{s}{s}{s}[{d}]", .{ prefix, if (prefix.len == 0) "" else ".", field.name, index })
+                try std.mem.print(&buf, "{s}{s}{s}[{d}]", .{ prefix, if (prefix.len == 0) "" else ".", field.name, index })
             else
-                try std.fmt.bufPrint(&buf, "{s}{s}{s}", .{ prefix, if (prefix.len == 0) "" else ".", field.name });
+                try std.mem.print(&buf, "{s}{s}{s}", .{ prefix, if (prefix.len == 0) "" else ".", field.name });
             const offset = base + field.offset + index * width;
             if (field.primitive) |primitive| {
                 for (rule.fields) |wanted| {
@@ -317,7 +317,7 @@ fn discover(e: *Extractor, c: *ulog.Catalog, topic: usize, id: usize, base: usiz
                         if (primitive != .uint32_t) continue;
                         for (0..32) |bit| {
                             var label: [280]u8 = undefined;
-                            try e.add(c, topic, rule, try std.fmt.bufPrint(&label, "{s} bit {d}", .{ path, bit }), primitive, offset, 0, @intCast(bit));
+                            try e.add(c, topic, rule, try std.mem.print(&label, "{s} bit {d}", .{ path, bit }), primitive, offset, 0, @intCast(bit));
                         }
                     } else {
                         if ((rule.transform == .delta or rule.transform == .latency) and primitive != .uint64_t) continue;
