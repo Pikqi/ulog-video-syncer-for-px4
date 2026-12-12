@@ -6,6 +6,9 @@ pub const Summary = struct {
     distance_m: ?f64 = null,
     altitude_min_m: ?f32 = null,
     altitude_max_m: ?f32 = null,
+    /// Range of the height above home/arming (`Altitude.relative_m`).
+    height_min_m: ?f32 = null,
+    height_max_m: ?f32 = null,
     peak_ground_speed_m_s: ?f32 = null,
     peak_airspeed_m_s: ?f32 = null,
     battery_min_remaining: ?f32 = null,
@@ -43,6 +46,10 @@ pub fn calculate(sources: *const types.Sources) Summary {
         if (!sample.valid) continue;
         result.altitude_min_m = @min(result.altitude_min_m orelse sample.value.amsl_m, sample.value.amsl_m);
         result.altitude_max_m = @max(result.altitude_max_m orelse sample.value.amsl_m, sample.value.amsl_m);
+        if (sample.value.relative_m) |h| {
+            result.height_min_m = @min(result.height_min_m orelse h, h);
+            result.height_max_m = @max(result.height_max_m orelse h, h);
+        }
     };
     if (sources.ground_speed) |stream| {
         for (stream.samples) |sample| {
@@ -82,7 +89,23 @@ test "summary calculates duration, distance, ranges and peaks" {
         .ground_speed = .{ .samples = &speeds, .path = "speed" },
     };
     const result = calculate(&sources);
+    try std.testing.expect(result.height_max_m == null);
     try std.testing.expectEqual(@as(f64, 1), result.duration_s.?);
     try std.testing.expect(result.distance_m.? > 100);
     try std.testing.expectEqual(@as(f32, 4), result.peak_ground_speed_m_s.?);
+}
+
+test "summary height range uses relative altitude and skips samples without a reference" {
+    var altitudes = [_]types.Sample(types.Altitude){
+        .{ .timestamp_us = 1, .value = .{ .amsl_m = 90 }, .valid = true },
+        .{ .timestamp_us = 2, .value = .{ .amsl_m = 84, .relative_m = -0.5 }, .valid = true },
+        .{ .timestamp_us = 3, .value = .{ .amsl_m = 117, .relative_m = 32.6 }, .valid = true },
+        .{ .timestamp_us = 4, .value = .{ .amsl_m = 500, .relative_m = 400 }, .valid = false },
+    };
+    const sources: types.Sources = .{ .altitude = .{ .samples = &altitudes, .path = "alt" } };
+    const result = calculate(&sources);
+    try std.testing.expectEqual(@as(?f32, 84), result.altitude_min_m);
+    try std.testing.expectEqual(@as(?f32, 117), result.altitude_max_m);
+    try std.testing.expectEqual(@as(?f32, -0.5), result.height_min_m);
+    try std.testing.expectEqual(@as(?f32, 32.6), result.height_max_m);
 }

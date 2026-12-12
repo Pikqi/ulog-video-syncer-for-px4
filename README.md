@@ -214,8 +214,9 @@ nix develop -c zig build run -- --export /tmp/flight.mp4 --from 30 --to 35 \
 The HUD shows the flight mode and arming state (top left), log time
 `T+mm:ss.s` (top center), battery percentage, bar, voltage and current (top
 right), a GPS minimap below the battery panel, indicated airspeed and ground
-speed in m/s (left), AMSL altitude (right), an artificial horizon with heading
-(bottom center) and both sticks in Mode 2 (bottom corners). It scales with the
+speed in m/s (left), height above home with the AMSL altitude below it (right),
+an artificial horizon with heading (bottom center) and both sticks in Mode 2,
+side by side (bottom left). It scales with the
 output height. A stream missing from the log hides its element; data that is
 stale, invalid or outside the log's range shows `—`. The minimap draws the
 whole valid flight path, north up, with the same local projection as the GUI's
@@ -338,7 +339,7 @@ All profiles require scalar `uint64_t timestamp`:
 | Sticks | `manual_control_setpoint` | `float roll`, `float pitch`, `float yaw`, `float throttle`, `bool valid`; axes -1..1, throttle normalized from -1..1 to 0..1 |
 | Airspeed | `airspeed_validated` | `float indicated_airspeed_m_s`, `bool airspeed_sensor_measurement_valid`; indicated airspeed in m/s |
 | Attitude | `vehicle_attitude` | `float[4] q` in w/x/y/z order; roll, pitch, yaw displayed in degrees |
-| Altitude | `vehicle_global_position` | `float alt`; metres above mean sea level (not height above ground/home) |
+| Altitude | `vehicle_global_position` | `float alt`; metres above mean sea level. Relative height = `alt` minus the latest valid `home_position.alt` (`float alt`, `bool valid_alt`; PX4 sets home at arming and refreshes it at takeoff/landing); without home position, minus the altitude at the latest `vehicle_status` arming. Neither topic is required; without a reference only AMSL is shown |
 | Ground speed | `vehicle_local_position` | `float vx`, `float vy`, `bool v_xy_valid`; horizontal speed `sqrt(vx² + vy²)` in m/s |
 | Battery | `battery_status` | `float voltage_v`, `float current_a`, `float remaining`, `bool connected`; V, A, and charge percentage |
 | Flight mode | `vehicle_status` | `uint8_t nav_state`, `uint8_t arming_state`; PX4 mode name and armed state, with raw numeric codes |

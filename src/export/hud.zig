@@ -193,12 +193,13 @@ fn drawAltitude(ctx: Ctx, r: types.Result(types.Altitude)) void {
     const pad = l.s(L.panel_padding);
     const right = p.right() - pad;
     ctx.textRight(l.font.label, right, p.y + pad, L.colors.label, "ALT");
-    var buf: [32]u8 = undefined;
+    var buf: [64]u8 = undefined;
+    const a = L.formatAltitude(&buf, r);
     const vy = p.y + l.s(L.speeds_value_y);
     const unit_w = ctx.textSize(l.font.label, "m").x;
     ctx.text(l.font.label, right - unit_w, vy + l.font.value - l.font.label * 1.25, L.colors.label, "m");
-    ctx.textRight(l.font.value, right - unit_w - l.s(L.unit_gap), vy, if (r == .available) L.colors.value else L.colors.unavailable, L.formatAltitude(&buf, r));
-    ctx.textRight(l.font.label, right, p.y + l.s(L.secondary_row_y), L.colors.label, "AMSL");
+    ctx.textRight(l.font.value, right - unit_w - l.s(L.unit_gap), vy, if (r == .available) L.colors.value else L.colors.unavailable, a.value);
+    ctx.textRight(l.font.label, right, p.y + l.s(L.secondary_row_y), L.colors.label, a.detail);
 }
 
 fn drawHorizon(ctx: Ctx, r: types.Result(types.Attitude)) void {
@@ -258,8 +259,8 @@ fn drawSticks(ctx: Ctx, r: types.Result(types.Sticks)) void {
         .available => |s| .{ L.stickDot(l.stick_left, s.yaw, 2 * s.throttle - 1), L.stickDot(l.stick_right, s.roll, s.pitch) },
         .unavailable => null,
     };
-    ctx.text(l.font.stick_label, l.stick_left.x, l.stick_label_y, L.colors.label, "THR/YAW");
-    ctx.textRight(l.font.stick_label, l.stick_right.right(), l.stick_label_y, L.colors.label, "PIT/ROL");
+    ctx.textCentered(l.font.stick_label, l.stick_left.x + l.stick_left.w / 2, l.stick_label_y, L.colors.label, "THR/YAW");
+    ctx.textCentered(l.font.stick_label, l.stick_right.x + l.stick_right.w / 2, l.stick_label_y, L.colors.label, "PIT/ROL");
     for ([_]L.Rect{ l.stick_left, l.stick_right }, 0..) |box, i| {
         ctx.panel(box, l.s(L.panel_rounding));
         const cx = box.x + box.w / 2;

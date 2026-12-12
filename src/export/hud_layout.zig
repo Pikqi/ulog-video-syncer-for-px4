@@ -60,6 +60,8 @@ pub const heading_offset_from_bottom: f32 = 34;
 /// Box reserved for the heading text in the overlap check (centered on x).
 pub const heading_box_width: f32 = 200;
 pub const stick_side: f32 = 176;
+/// Both sticks sit bottom-left, side by side, this far apart.
+pub const stick_gap: f32 = 24;
 /// The stick label sits this far above the stick box.
 pub const stick_label_gap: f32 = 26;
 /// Stick dot travel: radius = this fraction of the box side.
@@ -209,7 +211,7 @@ pub fn compute(output: Rect) Layout {
         .heading_center_x = x0 + W / 2,
         .heading_y = y0 + H - m - heading_offset_from_bottom * u,
         .stick_left = .{ .x = x0 + m, .y = stick_y, .w = stick_side * u, .h = stick_side * u },
-        .stick_right = .{ .x = x0 + W - m - stick_side * u, .y = stick_y, .w = stick_side * u, .h = stick_side * u },
+        .stick_right = .{ .x = x0 + m + (stick_side + stick_gap) * u, .y = stick_y, .w = stick_side * u, .h = stick_side * u },
         .stick_label_y = stick_y - stick_label_gap * u,
         .font = font,
     };
@@ -237,11 +239,22 @@ pub fn formatSpeed(buf: []u8, r: types.Result(f32)) [:0]const u8 {
     };
 }
 
-pub fn formatAltitude(buf: []u8, r: types.Result(types.Altitude)) [:0]const u8 {
-    return switch (r) {
-        .available => |v| print(buf, "{d:.1}", .{v.amsl_m}),
-        .unavailable => dash,
+pub const AltitudeText = struct { value: [:0]const u8, detail: [:0]const u8 };
+
+/// Height relative to home/arming as the value with the AMSL altitude below
+/// it; AMSL alone (labelled) when no relative reference exists. `buf` holds
+/// both strings; at least 64 bytes.
+pub fn formatAltitude(buf: []u8, r: types.Result(types.Altitude)) AltitudeText {
+    const v = switch (r) {
+        .available => |v| v,
+        .unavailable => return .{ .value = dash, .detail = "" },
     };
+    const half = buf.len / 2;
+    if (v.relative_m) |rel| return .{
+        .value = print(buf[0..half], "{d:.1}", .{rel}),
+        .detail = print(buf[half..], "AMSL {d:.0}", .{v.amsl_m}),
+    };
+    return .{ .value = print(buf[0..half], "{d:.1}", .{v.amsl_m}), .detail = "AMSL" };
 }
 
 /// Yaw in radians to a compass heading rounded to whole degrees in [0, 360).
@@ -409,7 +422,7 @@ test "1080p layout matches the reference geometry" {
     try expectRect(.{ .x = 780, .y = 764, .w = 360, .h = 240 }, l.horizon);
     try testing.expectEqual(@as(f32, 1010), l.heading_y);
     try expectRect(.{ .x = 36, .y = 868, .w = 176, .h = 176 }, l.stick_left);
-    try expectRect(.{ .x = 1708, .y = 868, .w = 176, .h = 176 }, l.stick_right);
+    try expectRect(.{ .x = 236, .y = 868, .w = 176, .h = 176 }, l.stick_right);
     try testing.expectEqual(@as(f32, 56), l.font.value);
     try testing.expectEqual(@as(f32, 30), l.font.mode);
 }
@@ -441,7 +454,13 @@ test "values format as specified" {
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings("18.4", formatSpeed(&buf, .{ .available = 18.44 }));
     try testing.expectEqualStrings(dash, formatSpeed(&buf, .{ .unavailable = .stale_sample }));
-    try testing.expectEqualStrings("-3.5", formatAltitude(&buf, .{ .available = .{ .amsl_m = -3.5 } }));
+    const amsl = formatAltitude(&buf, .{ .available = .{ .amsl_m = -3.5 } });
+    try testing.expectEqualStrings("-3.5", amsl.value);
+    try testing.expectEqualStrings("AMSL", amsl.detail);
+    const rel = formatAltitude(&buf, .{ .available = .{ .amsl_m = 96.4, .relative_m = 12.34 } });
+    try testing.expectEqualStrings("12.3", rel.value);
+    try testing.expectEqualStrings("AMSL 96", rel.detail);
+    try testing.expectEqualStrings(dash, formatAltitude(&buf, .{ .unavailable = .stale_sample }).value);
     try testing.expectEqualStrings("HDG 359\u{00B0}", formatHeading(&buf, .{ .available = .{ .roll = 0, .pitch = 0, .yaw = -0.0175 } }));
     try testing.expectEqualStrings("HDG 000\u{00B0}", formatHeading(&buf, .{ .available = .{ .roll = 0, .pitch = 0, .yaw = 6.2832 } }));
     try testing.expectEqualStrings("HDG 087\u{00B0}", formatHeading(&buf, .{ .available = .{ .roll = 0, .pitch = 0, .yaw = 87 * std.math.pi / 180.0 } }));

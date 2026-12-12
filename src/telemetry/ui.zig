@@ -99,7 +99,10 @@ fn drawValues(snapshot: types.Snapshot) void {
         .unavailable => |reason| missing("GS", reason),
     }
     switch (snapshot.altitude) {
-        .available => |v| cell("Alt", fmtZ(&buffer, "{d:.1} m", .{v.amsl_m})),
+        .available => |v| if (v.relative_m) |rel|
+            cell("Alt", fmtZ(&buffer, "{d:.1} m (AMSL {d:.1} m)", .{ rel, v.amsl_m }))
+        else
+            cell("Alt", fmtZ(&buffer, "{d:.1} m AMSL", .{v.amsl_m})),
         .unavailable => |reason| missing("Alt", reason),
     }
     switch (snapshot.flight_mode) {
@@ -172,7 +175,8 @@ fn flightSummary(session: *const Session) void {
     var buffer: [128]u8 = undefined;
     if (v.duration_s) |d| cell("Duration", fmtZ(&buffer, "{d:.1} s", .{d}));
     if (v.distance_m) |d| cell("GPS distance", fmtZ(&buffer, "{d:.0} m", .{d}));
-    if (v.altitude_min_m != null) cell("Altitude", fmtZ(&buffer, "{d:.1} .. {d:.1} m", .{ v.altitude_min_m.?, v.altitude_max_m.? }));
+    if (v.height_max_m) |h| cell("Max height", fmtZ(&buffer, "{d:.1} m", .{h}));
+    if (v.altitude_min_m != null) cell("Altitude", fmtZ(&buffer, "{d:.1} .. {d:.1} m AMSL", .{ v.altitude_min_m.?, v.altitude_max_m.? }));
     if (v.peak_ground_speed_m_s) |d| cell("Peak GS", fmtZ(&buffer, "{d:.1} m/s", .{d}));
     if (v.peak_airspeed_m_s) |d| cell("Peak IAS", fmtZ(&buffer, "{d:.1} m/s", .{d}));
     if (v.battery_min_remaining != null) cell("Battery", fmtZ(&buffer, "{d:.0}% .. {d:.0}%", .{ v.battery_min_remaining.? * 100, v.battery_max_remaining.? * 100 }));

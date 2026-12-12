@@ -104,10 +104,43 @@ const Extractor = struct {
     battery: std.ArrayList(types.Sample(types.Battery)) = .empty,
     flight_mode: std.ArrayList(types.Sample(types.FlightMode)) = .empty,
     vibration: std.ArrayList(types.Sample(f32)) = .empty,
+    /// Altitude references for `Altitude.relative_m`, collected only while
+    /// altitude is selected: valid home altitudes, then arming altitudes.
+    homes: std.ArrayList(Reference) = .empty,
+    arm_times: std.ArrayList(u64) = .empty,
+    last_arming: u8 = 0,
     bytes: usize = 0,
+
+    fn references(self: *@This(), c: *ulog.Catalog, topic: ulog.types.Topic, payload: []const u8) !void {
+        if (self.selection.altitude == null or topic.multi_id != 0) return;
+        const id = topic.schema_id orelse return;
+        const is_home = std.mem.eql(u8, topic.name, "home_position");
+        if (!is_home and !std.mem.eql(u8, topic.name, "vehicle_status")) return;
+        // Optional topics: a schema that does not fit is ignored, never an error.
+        const time_field = ulog.schema.findField(c, id, "timestamp") catch return;
+        if (time_field.primitive != .uint64_t or time_field.array != null) return;
+        ulog.decode.validatePayload(ulog.schema.resolveLayout(c, id) catch return, payload) catch return;
+        const time = ulog.decode.timestamp(payload, time_field) catch return;
+        if (self.homes.items.len + self.arm_times.items.len >= self.limits.samples) return error.TooManySamples;
+        if (is_home) {
+            const alt = ulog.schema.findField(c, id, "alt") catch return;
+            const valid = ulog.schema.findField(c, id, "valid_alt") catch return;
+            if (alt.primitive != .float or alt.array != null or valid.primitive != .bool or valid.array != null) return;
+            const value = ulog.decode.float(payload, alt) catch return;
+            if (!(ulog.decode.boolean(payload, valid) catch return) or !std.math.isFinite(value)) return;
+            try self.homes.append(self.allocator, .{ .timestamp_us = time, .amsl_m = value });
+        } else {
+            const field = ulog.schema.findField(c, id, "arming_state") catch return;
+            if (field.primitive != .uint8_t or field.array != null) return;
+            const state = ulog.decode.integer(u8, payload, field.offset) catch return;
+            if (state == 2 and self.last_arming != 2) try self.arm_times.append(self.allocator, time);
+            self.last_arming = state;
+        }
+    }
 
     pub fn data(self: *@This(), c: *ulog.Catalog, topic_id: usize, payload: []const u8, d: *ulog.Diagnostic) !void {
         const topic = c.topics.items[topic_id];
+        try self.references(c, topic, payload);
         inline for (types.kinds) |kind| {
             const instance = @field(self.selection, @tagName(kind));
             if (instance != null and instance.? == topic.multi_id and std.mem.eql(u8, topic.name, topicName(kind))) {
@@ -197,6 +230,8 @@ pub fn extract(io: std.Io, allocator: std.mem.Allocator, inspected: *const ulog.
     if (!any) return error.NoSelectedStreams;
     var e: Extractor = .{ .allocator = allocator, .selection = selection, .limits = inspected.limits };
     defer inline for (types.kinds) |kind| @field(e, @tagName(kind)).deinit(allocator);
+    defer e.homes.deinit(allocator);
+    defer e.arm_times.deinit(allocator);
     var rebuilt = try ulog.reader.scanFile(io, allocator, inspected.path, inspected.limits, inspected.identity, &e, d);
     defer rebuilt.deinit();
     inline for (types.kinds) |kind| {
@@ -214,6 +249,13 @@ pub fn extract(io: std.Io, allocator: std.mem.Allocator, inspected: *const ulog.
             if (!found) return error.SelectedTopicMissing;
         }
     }
+    if (e.homes.items.len > 0) {
+        applyRelative(e.altitude.items, e.homes.items);
+    } else if (e.arm_times.items.len > 0) {
+        const refs = try allocator.alloc(Reference, e.arm_times.items.len);
+        defer allocator.free(refs);
+        applyRelative(e.altitude.items, armingReferences(e.altitude.items, e.arm_times.items, refs));
+    }
     var result: Candidate = .{};
     errdefer result.deinit(allocator);
     inline for (types.kinds) |kind| {
@@ -221,6 +263,41 @@ pub fn extract(io: std.Io, allocator: std.mem.Allocator, inspected: *const ulog.
         if (@field(result, @tagName(kind))) |s| try s.validate();
     }
     return result;
+}
+
+pub const Reference = struct { timestamp_us: u64, amsl_m: f32 };
+
+/// Sets `relative_m` of every valid altitude sample from the latest reference
+/// at or before it (sorted by time); samples before the first stay null.
+pub fn applyRelative(samples: []types.Sample(types.Altitude), refs: []const Reference) void {
+    var next: usize = 0;
+    var current: ?f32 = null;
+    for (samples) |*sample| {
+        while (next < refs.len and refs[next].timestamp_us <= sample.timestamp_us) : (next += 1) current = refs[next].amsl_m;
+        sample.value.relative_m = if (sample.valid) if (current) |ref| sample.value.amsl_m - ref else null else null;
+    }
+}
+
+/// Fallback without home_position: the altitude at each arming (latest valid
+/// sample at or before it, else the first valid one after it). Arms with no
+/// valid altitude at all are dropped. Returns the filled prefix of `out`.
+pub fn armingReferences(samples: []const types.Sample(types.Altitude), arm_times: []const u64, out: []Reference) []Reference {
+    var n: usize = 0;
+    var i: usize = 0;
+    var last: ?f32 = null;
+    for (arm_times) |t| {
+        while (i < samples.len and samples[i].timestamp_us <= t) : (i += 1) {
+            if (samples[i].valid) last = samples[i].value.amsl_m;
+        }
+        const alt = last orelse for (samples[i..]) |s| {
+            if (s.valid) break s.value.amsl_m;
+        } else null;
+        if (alt) |a| {
+            out[n] = .{ .timestamp_us = t, .amsl_m = a };
+            n += 1;
+        }
+    }
+    return out[0..n];
 }
 
 fn byte(c: *ulog.Catalog, id: usize, payload: []const u8, name: []const u8, d: *ulog.Diagnostic) !u8 {

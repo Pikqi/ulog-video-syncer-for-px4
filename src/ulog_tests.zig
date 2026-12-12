@@ -19,6 +19,9 @@ fn extendedExtraction(a: std.mem.Allocator, path: []const u8) !void {
     try std.testing.expectApproxEqAbs(@as(f32, std.math.pi / 2.0), candidate.attitude.?.samples[0].value.yaw, 0.00001);
     try std.testing.expect(!candidate.attitude.?.samples[1].valid);
     try std.testing.expectEqual(@as(f32, -10), candidate.altitude.?.samples[0].value.amsl_m);
+    // Relative to the home altitude (-12 m from 1.5 s on); null before it.
+    try std.testing.expectEqual(@as(?f32, null), candidate.altitude.?.samples[0].value.relative_m);
+    try std.testing.expectEqual(@as(?f32, 2), candidate.altitude.?.samples[1].value.relative_m);
     try std.testing.expectEqual(@as(f32, 5), candidate.ground_speed.?.samples[0].value);
     try std.testing.expect(!candidate.ground_speed.?.samples[1].valid);
     try std.testing.expectEqual(@as(f32, 0.75), candidate.battery.?.samples[0].value.remaining);
@@ -66,6 +69,7 @@ test "extended ULog overlay profiles normalize values retain invalid data and cl
     try f.record('F', "battery_status:uint64_t timestamp;float voltage_v;float current_a;float remaining;bool connected;");
     try f.record('F', "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;");
     try f.record('F', "vehicle_imu_status:uint64_t timestamp;float accel_vibration_metric;");
+    try f.record('F', "home_position:uint64_t timestamp;float alt;bool valid_alt;");
     inline for (.{ "vehicle_attitude", "vehicle_global_position", "vehicle_local_position", "battery_status", "vehicle_status" }, 0..) |name, i| try f.subscription(@intCast(i), 0, name);
     var attitude: [24]u8 = @splat(0);
     std.mem.writeInt(u32, attitude[0..4], @bitCast(@as(f32, @sqrt(0.5))), .little);
@@ -113,6 +117,12 @@ test "extended ULog overlay profiles normalize values retain invalid data and cl
     std.mem.writeInt(u64, vibration[0..8], 2000000, .little);
     std.mem.writeInt(u32, vibration[8..12], @bitCast(std.math.nan(f32)), .little);
     try f.sample(5, &vibration);
+    try f.subscription(6, 0, "home_position");
+    var home: [13]u8 = @splat(0);
+    std.mem.writeInt(u64, home[0..8], 1500000, .little);
+    std.mem.writeInt(u32, home[8..12], @bitCast(@as(f32, -12)), .little);
+    home[12] = 1;
+    try f.sample(6, &home);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "extended.ulg", .data = f.bytes.items });
@@ -519,4 +529,33 @@ test "ULog selected decreasing timestamps and out of range axes fail without lea
     defer changed.deinit();
     try std.testing.expectError(error.AxisOutOfRange, px4.extract(std.testing.io, Fixture.a, &changed, .{ .sticks = 0 }, &d));
     try std.testing.expectEqualStrings("roll", std.mem.sliceTo(&d.field, 0));
+}
+
+test "relative altitude follows the latest home, else the altitude at arming" {
+    const types = @import("telemetry/types.zig");
+    const S = types.Sample(types.Altitude);
+    var samples = [_]S{
+        .{ .timestamp_us = 10, .value = .{ .amsl_m = 100 }, .valid = true },
+        .{ .timestamp_us = 20, .value = .{ .amsl_m = 101 }, .valid = true },
+        .{ .timestamp_us = 30, .value = .{ .amsl_m = 0 }, .valid = false },
+        .{ .timestamp_us = 40, .value = .{ .amsl_m = 130 }, .valid = true },
+        .{ .timestamp_us = 50, .value = .{ .amsl_m = 102 }, .valid = true },
+    };
+    px4.applyRelative(&samples, &.{ .{ .timestamp_us = 15, .amsl_m = 100.5 }, .{ .timestamp_us = 45, .amsl_m = 102 } });
+    try std.testing.expectEqual(@as(?f32, null), samples[0].value.relative_m);
+    try std.testing.expectEqual(@as(?f32, 0.5), samples[1].value.relative_m);
+    try std.testing.expectEqual(@as(?f32, null), samples[2].value.relative_m);
+    try std.testing.expectEqual(@as(?f32, 29.5), samples[3].value.relative_m);
+    try std.testing.expectEqual(@as(?f32, 0), samples[4].value.relative_m);
+
+    // Arm before any sample takes the first valid one; an arm at 35 takes the
+    // latest valid sample at or before it (101 at 20, skipping the invalid one).
+    var out: [3]px4.Reference = undefined;
+    const refs = px4.armingReferences(&samples, &.{ 5, 35 }, &out);
+    try std.testing.expectEqual(@as(usize, 2), refs.len);
+    try std.testing.expectEqual(px4.Reference{ .timestamp_us = 5, .amsl_m = 100 }, refs[0]);
+    try std.testing.expectEqual(px4.Reference{ .timestamp_us = 35, .amsl_m = 101 }, refs[1]);
+    px4.applyRelative(&samples, refs);
+    try std.testing.expectEqual(@as(?f32, 0), samples[0].value.relative_m);
+    try std.testing.expectEqual(@as(?f32, 29), samples[3].value.relative_m);
 }

@@ -2,7 +2,10 @@ const std = @import("std");
 
 pub const Sticks = struct { roll: f32, pitch: f32, yaw: f32, throttle: f32 };
 pub const Attitude = struct { roll: f32, pitch: f32, yaw: f32 }; // radians
-pub const Altitude = struct { amsl_m: f32 };
+/// `relative_m` is the height above the home altitude PX4 set at arming (and
+/// refreshed at takeoff/landing), or above the altitude at the last arming when
+/// the log has no home position; null before the first reference.
+pub const Altitude = struct { amsl_m: f32, relative_m: ?f32 = null };
 pub const Battery = struct { voltage_v: f32, current_a: f32, remaining: f32 };
 pub const FlightMode = struct { nav_state: u8, arming_state: u8 };
 pub const Position = struct { latitude_deg: f64, longitude_deg: f64 };
@@ -67,6 +70,7 @@ pub fn Stream(comptime T: type) type {
                     }
                 } else if (T == Altitude) {
                     if (!std.math.isFinite(sample.value.amsl_m)) return error.InvalidNormalizedValue;
+                    if (sample.value.relative_m) |r| if (!std.math.isFinite(r)) return error.InvalidNormalizedValue;
                 } else if (T == Position) {
                     const v = sample.value;
                     if (!std.math.isFinite(v.latitude_deg) or !std.math.isFinite(v.longitude_deg) or v.latitude_deg < -90 or v.latitude_deg > 90 or v.longitude_deg < -180 or v.longitude_deg > 180) return error.InvalidNormalizedValue;
